@@ -82,10 +82,10 @@ if exist ".git\" (
     )
 )
 
-echo [INFO] Updating submodules...
-git submodule update --init --recursive
+echo [INFO] Updating Crashpad submodules...
+git submodule update --init --recursive -- external/crashpad
 if %errorlevel% neq 0 (
-    echo [ERROR] Submodule update failed.
+    echo [ERROR] Crashpad submodule update failed.
     goto fail
 )
 
