@@ -329,7 +329,8 @@ function __SnapBufferReadQMLString(_buffer, _instanceofDict, _relaxed, _bufferSi
                         show_error("SNAP:\nStruct class name \"" + string(_result) + "\" has script index " + string(_constructor) + " but this script doesn't exist\n ", true);
                     }
                     
-                    _result = __SnapBufferReadQMLStruct(_buffer, _instanceofDict, _relaxed, _bufferSize, new _constructor());
+					var _constructorMethod = method(undefined, _constructor);
+                    _result = __SnapBufferReadQMLStruct(_buffer, _instanceofDict, _relaxed, _bufferSize, new _constructorMethod());
                 }
                 else if (is_method(_constructor))
                 {

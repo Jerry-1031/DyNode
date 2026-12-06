@@ -25,7 +25,7 @@ math_set_epsilon(0.00000001);				// 1E-8
 global.DYCORE_DEBUG_BUILD = DyCore_is_debug_build() != 0;
 
 // Global Configs
-global.fps = display_get_frequency();
+global.targetFps = display_get_frequency();
 global.autosave = false;
 global.autoupdate = true;
 global.fullscreen = false;

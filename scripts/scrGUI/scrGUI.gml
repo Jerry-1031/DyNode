@@ -194,7 +194,7 @@ function GUIElement() constructor {
     }
     static listen = function() { }
     
-    custom_action = function() { }
+    custom_action = function(_value = undefined) { }
 
     // Draw
     static draw = function() {

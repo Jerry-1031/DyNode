@@ -1047,7 +1047,7 @@ function load_config() {
 	var _style = _con[$ "style"];
 	if(is_real(_style) && _style >= 0 && _style < STYLE_COUNT && floor(_style) == ceil(_style))
 		global.style = _style;
-	_check_set(_con, "FPS", "fps");
+	_check_set(_con, "FPS", "targetFps");
 	_check_set(_con, "autosave");
 	_check_set(_con, "autoupdate");
 	_check_set(_con, "FMOD_MP3_DELAY");
@@ -1098,7 +1098,7 @@ function save_config() {
 	fast_file_save(get_config_path(), SnapToJSON({
 		theme: global.themeAt,
 		style: global.style,
-		FPS: global.fps,
+		FPS: global.targetFps,
 		version: VERSION,
 		autosave: global.autosave,
 		autoupdate: global.autoupdate,
@@ -1131,14 +1131,14 @@ function md5_config() {
 function vars_init() {
 	// Some variables that will take changes immediately
 	if(DEBUG_MODE) fps_set(display_get_frequency());
-	else fps_set(global.fps);
+	else fps_set(global.targetFps);
 	
 	if(instance_exists(objMain))
 		with(objMain) _partsys_init();
 }
 
 function fps_set(targetFPS) {
-	global.fps = targetFPS;
+	global.targetFps = targetFPS;
 	game_set_speed(targetFPS, gamespeed_fps);
 }
 
