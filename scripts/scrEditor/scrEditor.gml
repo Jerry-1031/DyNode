@@ -1011,10 +1011,9 @@ function advanced_expr(expr = "") {
 		if(_expr == "") return;
 		var _using_bar = string_last_pos(_expr, "bar");
 		var _success = true;
+		var _changes = [];
 		var _exec = function(_noteProp, _expr, _index) {
 			if(_noteProp.noteType != 3) {
-				/// @type {Struct.sNoteProp} 
-				var _prop = _noteProp.copy();
 				/// @type {Struct.sNoteProp} 
 				var _nprop = _noteProp.copy();
 				
@@ -1112,36 +1111,37 @@ function advanced_expr(expr = "") {
 
 				var _result = expr_exec(_expr);
 
-				if(!_result) {
+				if(_result != 1) {
 					announcement_error("advanced_expr_error");
 					return false;
 				}
 				
-				dyc_update_note(_nprop, true);
-				
-				delete _prop;
-				delete _nprop;
-				return true;
+				return _nprop;
 			}
-			return true;
+			return undefined;
 		}
 		
 		if(_global) {
 			for(var i=0, l=DyCore_get_note_count(); i<l; i++) {
 				var _note = dyc_get_note_at_index_direct(i);
-				_success = _success && _exec(_note, _expr, i);
+				var _change = _exec(_note, _expr, i);
+				_success = !is_bool(_change);
 				if(!_success) break;
+				if(is_struct(_change)) array_push(_changes, _change);
 			}
 		}
 		else {
 			var selectedNotes = editor_get_selected_notes();
 			for(var i=0, l=array_length(selectedNotes); i<l; i++) {
-				_success = _success && _exec(selectedNotes[i], _expr, i);
+				var _change = _exec(selectedNotes[i], _expr, i);
+				_success = !is_bool(_change);
 				if(!_success) break;
+				if(is_struct(_change)) array_push(_changes, _change);
 			}
 		}
 		
 		if(_success) {
+			for(var i=0, l=array_length(_changes); i<l; i++) dyc_update_note(_changes[i], true);
 			announcement_play("expr_success");
 			operation_merge_last_request(1, OPERATION_TYPE.EXPR);
 		}
@@ -1152,6 +1152,7 @@ function advanced_expr(expr = "") {
 		editorLastExpr = _expr;
 
 		note_sort_all(true);
+		return _success;
 	}
 }
 

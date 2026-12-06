@@ -48,6 +48,7 @@ void chart_import_osu(const char* filePath, bool importHitObjects,
     Chart chart{};
     std::string storage, section;
     bool header = false, chartSection = false;
+    bool hasUninheritedTiming = false;
     std::vector<double> duplicates;
     int mode = 0;
     std::set<double> offsets;
@@ -81,6 +82,7 @@ void chart_import_osu(const char* filePath, bool importHitObjects,
             const int meter = row.empty() ? 4 : number<int>(field(row));
             if (meter <= 0)
                 throw std::runtime_error("Invalid osu! timing meter");
+            hasUninheritedTiming = true;
             auto next = offsets.lower_bound(time);
             if ((next != offsets.end() &&
                  *next - time < TIMING_POINT_EPSILON) ||
@@ -116,6 +118,8 @@ void chart_import_osu(const char* filePath, bool importHitObjects,
     }
     if (!header || !chartSection || stream.bad())
         throw std::runtime_error("Incomplete osu! beatmap");
+    if (options.requireTiming && !hasUninheritedTiming)
+        throw std::runtime_error("No uninherited osu! timing points");
     ProjectManager::inst().import_chart(std::move(chart), false, true, options);
     for (double time : duplicates)
         gamemaker_announcement(GM_ANNOUNCEMENT_TYPE::ANNO_WARNING,

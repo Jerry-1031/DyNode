@@ -62,7 +62,7 @@ DYCORE_API double DyCore_import_chart_file(const char* path, double info,
             [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
         const int mode = static_cast<int>(flags);
         ChartImportOptions options{(mode & 1) != 0, (mode & 2) != 0,
-                                   (mode & 4) != 0};
+                                   (mode & 4) != 0, (mode & 8) != 0};
         if (extension == L".xml")
             return static_cast<double>(
                 chart_import_xml(path, info > 0, timing > 0, options));

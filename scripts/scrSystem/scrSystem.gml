@@ -461,7 +461,7 @@ function project_sideload(_file) {
 	return 1;
 }
 
-function project_load(_file = "") {
+function project_load(_file = "", _interactive = true) {
 	if(_file == "") 
 		_file = dyc_get_open_filename("DyNode File / Chart Files (*.dyn;*.xml;*.dy)|*.dyn;*.xml;*.dy", map_get_alt_title() + ".dyn", program_directory, 
         "Load Project 打开项目");
@@ -479,7 +479,7 @@ function project_load(_file = "") {
 	}
 
 	if(string_lower(filename_ext(_file)) != ".dyn") {
-		return project_sideload(_file);
+		return _interactive ? project_sideload(_file) : map_load(_file, true);
 	}
     
 	var result = dyc_project_load(_file);
@@ -533,7 +533,7 @@ function project_load(_file = "") {
     
     /// Old version workaround
     
-	    if(version_cmp(version, "v0.1.5") < 0) {
+	    if(_interactive && version_cmp(version, "v0.1.5") < 0) {
 	    	var _question = show_question_i18n(i18n_get("old_version_warn_1"));
 			if(_question)
 				map_add_offset(-64, true);
@@ -542,7 +542,7 @@ function project_load(_file = "") {
 	///
 
 	// Version update backup
-	if(version != VERSION) {
+	if(_interactive && version != VERSION) {
 		project_backup(objManager.projectPath);
 	}
     
@@ -557,7 +557,7 @@ function project_save() {
 	return project_save_as(objManager.projectPath);
 }
 
-function project_save_as(_file = "") {
+function project_save_as(_file = "", _copyMedia = true) {
 
 	if(global.isSaving) {
 		show_debug_message("Save operation is already in progress.");
@@ -573,22 +573,15 @@ function project_save_as(_file = "") {
 	global.isSaving = true;
 
 	DyCore_set_project_version(VERSION);
-	DyCore_set_project_metadata(json_stringify({
-		stats : {
-			projectTime: objManager.projectTime,
-		},
-		settings: project_get_settings(),
-	}));
-	DyCore_set_chart_metadata(json_stringify({
-		title: objMain.chartTitle,
-		difficulty: objMain.chartDifficulty,
-		sideType: objMain.chartSideType,
-		charter: "",
-		artist: ""
-	}));
+	var _metadata = dyc_project_get_metadata();
+	if(!is_struct(_metadata)) _metadata = {};
+	if(!is_struct(_metadata[$ "stats"])) _metadata.stats = {};
+	_metadata.stats.projectTime = objManager.projectTime;
+	_metadata.settings = project_get_settings();
+	DyCore_set_project_metadata(json_stringify(_metadata));
 	
 	try {
-		project_file_duplicate(
+		if(_copyMedia) project_file_duplicate(
 			{
 				backgroundPath: objManager.backgroundPath,
 				videoPath: objManager.videoPath,
@@ -600,11 +593,17 @@ function project_save_as(_file = "") {
 		announcement_warning("复制音乐/背景/视频文件时出现错误。[scale, 0.7]\n"+string(e));
 	}
 
-	DyCore_set_chart_path(json_stringify({
-		music: objManager.musicPath,
-		image: objManager.backgroundPath,
-		video: objManager.videoPath
-	}));
+	var _asset_path = function(_path, _resolve) {
+		if(_resolve && _path != "" && is_relative_path(_path))
+			return filename_path(objManager.projectPath) + _path;
+		return _path;
+	};
+	var _paths = {
+		music: _asset_path(objManager.musicPath, !_copyMedia),
+		image: _asset_path(objManager.backgroundPath, !_copyMedia),
+		video: _asset_path(objManager.videoPath, !_copyMedia)
+	};
+	DyCore_set_chart_path(json_stringify(_paths));
 
 	// Capture the request before another project can replace the live data.
 	var requestId = DyCore_save_project_request(_file, DYCORE_COMPRESSION_LEVEL);
@@ -617,6 +616,11 @@ function project_save_as(_file = "") {
 	}
 	objManager.pendingSaveRequestId = requestId;
 	objManager.nextProjectPath = _file;
+	if(!_copyMedia) {
+		objManager.musicPath = _paths.music;
+		objManager.backgroundPath = _paths.image;
+		objManager.videoPath = _paths.video;
+	}
 	if(project_save_announcement_visible()) {
 		objManager.pendingSaveAnnouncement = announcement_task(
 			objManager.autosaving ? "autosave_processing" : "anno_project_save_processing");
@@ -638,6 +642,7 @@ function project_save_event_matches(event, requestId) {
 function project_save_callback(event) {
 	if(!project_save_event_matches(event, objManager.pendingSaveRequestId))
 		return;
+	objManager.mcpBridge.on_save(event);
 	var _anno = objManager.pendingSaveAnnouncement;
 	var _uid = instance_exists(_anno) ? _anno.uniqueID : "null";
 	objManager.pendingSaveAnnouncement = noone;
@@ -789,6 +794,7 @@ function project_new(forced = false) {
 }
 
 function project_auto_save() {
+	if(objManager.mcpBridge.enabled) return;
 	if(!instance_exists(objMain)) return;
 	if(editor_get_editmode() == 0) return;		// If in copy mode, skip this autosave.
 

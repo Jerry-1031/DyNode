@@ -190,10 +190,14 @@ analytics_init();
 
 // Init finished.
 
+mcpBridge = new DyNodeMcpBridge(environment_get_variable("DYNODE_MCP_BRIDGE"));
+
 if(DEBUG_MODE) {
 	test_at_start();
 	room_goto(rMain);
 }
+else if(mcpBridge.enabled)
+	room_goto(rMain);
 else
 	room_goto(rStartPage);
 
@@ -227,7 +231,7 @@ call_later(1, time_source_units_frames, function() {
 	
 	autosaving = false;
 	tsAutosave = time_source_create(time_source_game, AUTOSAVE_TIME, time_source_units_seconds, project_auto_save, [], -1);
-	if(global.autosave) {
+	if(global.autosave && !mcpBridge.enabled) {
 		global.autosave = false;
 		switch_autosave();
 	}
