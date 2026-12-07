@@ -145,8 +145,40 @@ try {
     await command("side", { ids: [ids[1]], face: "right", keepVisualWidth: false });
     await command("time", { ids: [ids[2]], at: { bar: 1, fraction: "5/8" } });
     await command("center", { ids: [ids[0]] });
-    await command("expr", { target: [ids[0]], expression: "pos = 2" });
-    await assert.rejects(command("expr", { target: "all", expression: "pos = 0; index = 1" }), /Expression evaluation failed/);
+    for (const [expression, position] of [
+      ["pos = (1.5 + .5) + 1", 3],
+      ["pos = (1.5 + .5) - 1", 1],
+      ["pos = 2 * (-1) + 3", 1],
+      ["pos = 2 * -1 + 3", 1],
+      ["pos = 1==!0", 1],
+      ["pos = 1&&-1", 1],
+      ["pos = !.1", 0],
+      ["pos = 1e-1 / 1e-1", 1],
+      ["pos = 1e-10 / 1e-10", 1],
+      ["x = 2;\n pos =\t sin (0) + x;", 2],
+    ]) {
+      await command("expr", { target: [ids[0]], expression });
+      const { notes: current } = await run("list_notes");
+      assert.equal(current.find(note => note.id === ids[0]).position, position, expression);
+    }
+    const beforeExpressions = await run("list_notes");
+    for (const [expression, error] of [
+      ["pos = 0; index = 1", /index is readonly/],
+      ["pos = 1 / 0", /division by zero/],
+      ["pos = 1 % 0", /modulo by zero/],
+      ["pos = 1 / (pos - 3)", /division by zero/],
+      ["wid = exp(10000)", /finite number/],
+      ["pos = 1e308", /note left edge|note right edge/],
+      ["pos = sin(0, 2)", /sin expects 1 argument/],
+      ["pos = clamp(3, 0)", /clamp expects 3 argument/],
+      ["pos = typo + 1", /typo was not defined/],
+      ["pos = 1e-", /expected exponent digits/],
+      [" ; ; ", /Expression cannot be empty/],
+    ]) {
+      await assert.rejects(command("expr", { target: "all", expression }), error, expression);
+      assert.deepEqual(await run("list_notes"), beforeExpressions, expression);
+    }
+    console.log("Expression precedence, numeric syntax, validation and atomic edits passed.");
     await command("snap", { target: [ids[0]], mode: "nearest" });
     let notes = (await run("list_notes")).notes;
     assert.equal(notes.find(note => note.id === ids[0]).position, 2);

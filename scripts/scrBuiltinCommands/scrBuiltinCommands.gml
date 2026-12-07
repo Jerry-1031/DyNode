@@ -287,11 +287,10 @@ function CommandExpr():CommandSignature("expr", ["e"]) constructor {
             return;
         }
         try {
-            if(advanced_expr(expr) == false)
-                console_echo_error("Expression evaluation failed.");
+            advanced_expr(expr, true);
         }
         catch(e) {
-            console_echo_error("Error evaluating expression: " + string(e));
+            console_echo_error("Expression evaluation failed: " + string(e));
         }
     }
 }

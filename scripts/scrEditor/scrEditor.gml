@@ -1002,17 +1002,15 @@ function chart_randomize() {
 	note_sort_all(true);
 }
 
-/// For advanced property modifications.
-function advanced_expr(expr = "") {
+/// @description Apply an expression atomically to the selected notes, or to the whole chart.
+function advanced_expr(expr = "", _report_error = false) {
 	with(objEditor) {
 		var _global = editorSelectCount == 0;
 		var _scope_str = _global ? i18n_get("expr_global_scope") : i18n_get("expr_local_scope");
 		var _expr = expr == "" ? dyc_get_string(_scope_str+i18n_get("expr_fillin"), editorLastExpr) : expr;
 		if(_expr == "") return;
-		var _using_bar = string_last_pos(_expr, "bar");
-		var _success = true;
 		var _changes = [];
-		var _exec = function(_noteProp, _expr, _index) {
+		var _exec = function(_noteProp, _statements, _index) {
 			if(_noteProp.noteType != 3) {
 				/// @type {Struct.sNoteProp} 
 				var _nprop = _noteProp.copy();
@@ -1109,50 +1107,43 @@ function advanced_expr(expr = "") {
 						_nprop.time = bar_to_time_dyn(val);
 					}));
 
-				var _result = expr_exec(_expr);
+				expr_exec(_statements);
+				expr_require_finite(_nprop.time, "note time");
+				expr_require_finite(_nprop.time + _nprop.lastTime, "note end time");
+				var _center = note_pos_to_x(_nprop.position, _nprop.side);
+				var _half_width = _nprop.get_pixel_width() / 2;
+				expr_require_finite(note_time_to_y(_nprop.time, _nprop.side), "note projected time");
+				expr_require_finite(_center - _half_width, "note left edge");
+				expr_require_finite(_center + _half_width, "note right edge");
 
-				if(_result != 1) {
-					announcement_error("advanced_expr_error");
-					return false;
-				}
-				
 				return _nprop;
 			}
 			return undefined;
 		}
 		
-		if(_global) {
-			for(var i=0, l=DyCore_get_note_count(); i<l; i++) {
-				var _note = dyc_get_note_at_index_direct(i);
-				var _change = _exec(_note, _expr, i);
-				_success = !is_bool(_change);
-				if(!_success) break;
-				if(is_struct(_change)) array_push(_changes, _change);
-			}
-		}
-		else {
-			var selectedNotes = editor_get_selected_notes();
-			for(var i=0, l=array_length(selectedNotes); i<l; i++) {
-				var _change = _exec(selectedNotes[i], _expr, i);
-				_success = !is_bool(_change);
-				if(!_success) break;
-				if(is_struct(_change)) array_push(_changes, _change);
-			}
-		}
-		
-		if(_success) {
-			for(var i=0, l=array_length(_changes); i<l; i++) dyc_update_note(_changes[i], true);
-			announcement_play("expr_success");
-			operation_merge_last_request(1, OPERATION_TYPE.EXPR);
-		}
-		else {
-			announcement_error("expr_error");
-		}
-			
 		editorLastExpr = _expr;
+		try {
+			var _statements = expr_statements(_expr);
+			var _selected = _global ? [] : editor_get_selected_notes();
+			var _count = _global ? DyCore_get_note_count() : array_length(_selected);
+			for(var _i = 0; _i < _count; _i++) {
+				var _note = _global ? dyc_get_note_at_index_direct(_i) : _selected[_i];
+				var _change = _exec(_note, _statements, _i);
+				if(is_struct(_change)) array_push(_changes, _change);
+			}
+		} catch (_error) {
+			announcement_error(i18n_get("expr_catch_error", [_error, _expr]));
+			if(_report_error) throw _error;
+			return false;
+		}
 
-		note_sort_all(true);
-		return _success;
+		if(array_length(_changes) > 0) {
+			for(var _i = 0; _i < array_length(_changes); _i++) dyc_update_note(_changes[_i], true);
+			operation_merge_last_request(1, OPERATION_TYPE.EXPR);
+			note_sort_all(true);
+		}
+		announcement_play("expr_success");
+		return true;
 	}
 }
 
