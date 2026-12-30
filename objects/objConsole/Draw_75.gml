@@ -5,7 +5,14 @@ if(!focusing) return;
 draw_set_color_alpha(colorScheme.background, 0.75);
 draw_rectangle(0, BASE_RES_H - inputBarHeight, BASE_RES_W, BASE_RES_H, false);
 
-scribble(inputBuffer)
+if(anchor != caret) {
+    draw_set_color_alpha($D88949, 0.55);
+    draw_rectangle(inputBarPadding + min(inputWidth, anchorWidth) - inputScroll, BASE_RES_H - inputBarHeight + 2,
+        inputBarPadding + max(inputWidth, anchorWidth) - inputScroll, BASE_RES_H - 2, false);
+    draw_set_color_alpha(colorScheme.text, 1);
+}
+
+scribble(string_replace_all(inputBuffer, "[", "[["))
     .starting_format("mSpaceMono", colorScheme.text)
     .align(fa_left, fa_middle)
     .draw(inputBarPadding - inputScroll, BASE_RES_H - inputBarHeight / 2);
@@ -39,6 +46,7 @@ for(var i = 0; i < array_length(messages); i++) {
         .draw(messageBarPadding, msgY);
 }
 // Draw a short, scrolling list at the beginning of the token being completed.
+if(commandFailed) return;
 var _count = array_length(suggestion.items);
 var _hint = suggestion.hint;
 if(!_count && _hint == "") return;
@@ -61,7 +69,7 @@ if(_count) {
     var _choice = suggestion.items[suggestionIndex];
     if(is_struct(suggestion.details)) _hint = suggestion.details[$ _choice] ?? _hint;
     var _ghost = string_delete(_choice, 1, string_length(suggestion.prefix));
-    scribble("[c_gray]" + _ghost).starting_format("mSpaceMono", colorScheme.text).align(fa_left, fa_middle)
+    if(caret == string_length(inputBuffer)) scribble("[c_gray]" + _ghost).starting_format("mSpaceMono", colorScheme.text).align(fa_left, fa_middle)
         .draw(_caret, BASE_RES_H - inputBarHeight / 2);
     if(string_ends_with(_choice, "=")) {
         var _key = string_delete(_choice, string_length(_choice), 1);

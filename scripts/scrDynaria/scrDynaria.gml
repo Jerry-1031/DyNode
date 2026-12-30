@@ -204,6 +204,7 @@ function DynariaJobs() constructor {
     lastCache = undefined;
     cacheAudio = "";
     consoleGeneration = false;
+    consoleRange = "";
 
     static stop = function() {
         DyCore_dynaria("stop", "");
@@ -354,10 +355,8 @@ function DynariaJobs() constructor {
             job.modelHit = _data.modelHit;
             job.cacheHit = _data.cacheHit;
             job.edit = editor_replace_range(job.range, _data.notes);
-            if(consoleGeneration) objMain.dynariaLastCommand = {
-                fromMs: job.range.startMs, toMs: job.range.endMs, options: request.options
-            };
             finish("completed");
+            if(consoleGeneration) dynaria_record(job, request.options, consoleRange);
         } catch(_e) {
             if(queryId != "") stop();
             finish("failed", is_struct(_e) ? _e.message : string(_e));
@@ -386,10 +385,26 @@ function dynaria_field_hint(_key) {
     return (array_length(_spec) > 2 ? "integer " : "") + string(_spec[0]) + ".." + string(_spec[1]);
 }
 
+/// @description Suggest a close parameter name without silently applying it.
+function dynaria_unknown_key(_key) {
+    var _names = variable_struct_get_names(dynaria_fields());
+    var _best = "";
+    var _score = 2;
+    for(var _i = 0; _i < array_length(_names); _i++) {
+        var _name = _names[_i];
+        var _length = min(string_length(_key), string_length(_name));
+        var _same = 0;
+        while(_same < _length && string_char_at(_key, _same + 1) == string_char_at(_name, _same + 1)) _same++;
+        if(_same > _score) { _score = _same; _best = _name; }
+    }
+    global.console.errorWord = _key;
+    return "Unknown Dynaria option: " + _key + (_best == "" ? "" : ". Did you mean " + _best + "?");
+}
+
 /// @description Check the worker's option types before launching an expensive job.
 function dynaria_option(_key, _raw) {
     var _spec = dynaria_fields()[$ _key];
-    if(is_undefined(_spec)) throw "Unknown Dynaria option: " + _key;
+    if(is_undefined(_spec)) throw dynaria_unknown_key(_key);
     if(_key == "style" || _key == "pattern") {
         if(string_length(_raw) > 0 && string_length(_raw) <= 128) return _raw;
     } else if(is_string(_spec[0])) {
@@ -403,6 +418,7 @@ function dynaria_option(_key, _raw) {
         if(_num >= _spec[0] && _num <= _spec[1] && (array_length(_spec) == 2 || _num == floor(_num)))
             return _num;
     }
+    global.console.errorWord = _key + "=" + _raw;
     throw "Expected " + _key + "=" + dynaria_field_hint(_key);
 }
 
@@ -531,6 +547,51 @@ function dynaria_parse(_args, _last) {
     return _params;
 }
 
+/// @description Session-only history owned by this chart. IDs stay stable after eviction.
+function dynaria_history() {
+    if(!instance_exists(objMain)) throw "Open a chart first.";
+    if(!variable_instance_exists(objMain.id, "dynariaRecords")) objMain.dynariaRecords = [];
+    return objMain.dynariaRecords;
+}
+
+/// @description Record only a successful console replacement, never a queued or cancelled task.
+function dynaria_record(_job, _options, _label) {
+    var _records = dynaria_history();
+    var _count = array_length(_records);
+    var _entry = {
+        tag: "#" + string(_count ? _records[_count - 1].serial + 1 : 1),
+        serial: _count ? _records[_count - 1].serial + 1 : 1,
+        fromMs: _job.range.startMs, toMs: _job.range.endMs, label: _label,
+        model: _job.model, added: _job.edit.added, elapsed: _job.elapsedSeconds,
+        options: variable_clone(_options)
+    };
+    array_push(_records, _entry);
+    if(_count >= 50) array_delete(_records, 0, 1);
+    objMain.dynariaRecords = _records;
+}
+
+/// @description Resolve an exact #id. Never silently regenerate a different range.
+function dynaria_lookup(_tag) {
+    var _records = dynaria_history();
+    for(var _i = array_length(_records) - 1; _i >= 0; _i--)
+        if(_records[_i].tag == _tag) return _records[_i];
+    throw "Unknown generation " + _tag + ". Use .dynaria history.";
+}
+
+/// @description Summarize resolved options, including the actual model selected by auto.
+function dynaria_history_line(_entry) {
+    return _entry.tag + "  " + _entry.label + "  " + string(_entry.options.difficulty)
+        + " " + _entry.model + "  " + string(_entry.added) + " notes  "
+        + string_format(_entry.elapsed, 0, 2) + "s";
+}
+
+/// @description Stable labels for bars, selections and replayed absolute ranges.
+function dynaria_range_label(_args, _params) {
+    if(!is_undefined(_params[$ "from"])) return "bars " + _args[0] + ".." + _args[1];
+    return (string_lower(_args[0]) == "sel" ? "sel " : "") + "ms "
+        + string_format(_params.fromMs, 0, 3) + ".." + string_format(_params.toMs, 0, 3);
+}
+
 /// @description Print help in the full console so it stays readable after a quick command.
 function dynaria_help(_topic) {
     with(objConsole) quickCommand = false;
@@ -554,6 +615,7 @@ function dynaria_help(_topic) {
             console_echo("1-based bars or absolute ms. End excluded. Append confirm for irregular Timing.");
             console_echo(".dynaria sel [[<settings>]   Replace ALL faces in the selected notes' span.");
             console_echo(".dynaria repeat [[<settings>]   Reuse last successful span and settings.");
+            console_echo(".dynaria history [[#id]   /   .dynaria repeat #id [[<settings>]");
             console_echo(".dynaria (status|cancel|stop)");
             console_echo(".dynaria help [[advanced|preset]");
             break;
@@ -575,7 +637,26 @@ function CommandDynaria() : CommandSignature("dynaria") constructor {
         command_check_in_editor();
         if(!instance_exists(objManager) || !instance_exists(objMain)) throw "Editor unavailable.";
         var _jobs = objManager.dynariaJobs;
-        var _last = variable_instance_get(objMain.id, "dynariaLastCommand");
+        var _records = dynaria_history();
+        var _last = array_length(_records) ? _records[array_length(_records) - 1] : undefined;
+        if(_mode == "history") {
+            with(objConsole) quickCommand = false;
+            if(_count == 2) {
+                var _entry = dynaria_lookup(_args[1]);
+                console_echo(dynaria_history_line(_entry));
+                console_echo(json_stringify(_entry.options));
+            } else if(_count == 1) {
+                if(!array_length(_records)) console_echo("No successful Dynaria commands in this chart.");
+                for(var _i = 0; _i < array_length(_records); _i++)
+                    console_echo(dynaria_history_line(_records[_i]));
+            } else throw "Use .dynaria history or .dynaria history #id.";
+            return;
+        }
+        if(_mode == "repeat" && _count > 1 && string_starts_with(_args[1], "#")) {
+            _last = dynaria_lookup(_args[1]);
+            array_delete(_args, 1, 1);
+            _count--;
+        }
         if(_mode == "preset") {
             dynaria_preset_command(_args, _last);
             return;
@@ -598,7 +679,9 @@ function CommandDynaria() : CommandSignature("dynaria") constructor {
                     return;
             }
         }
-        var _job = _jobs.submit(dynaria_parse(_args, _last));
+        var _params = dynaria_parse(_args, _last);
+        var _job = _jobs.submit(_params);
+        _jobs.consoleRange = dynaria_range_label(_args, _params);
         _jobs.consoleGeneration = true;
         console_echo(_job.message + " " + _job.jobId);
     };

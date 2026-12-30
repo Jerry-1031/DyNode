@@ -541,6 +541,28 @@ function __test_console_suggestions() {
         || _again.options.max_chord != 2) throw "Dynaria repeat must copy settings without consent";
 }
 
+/// @description Exercise text changes without dispatching chart commands.
+function __test_console_keyboard() {
+    with(objConsole) {
+        set_console_input(".dynaria 17 25 14.5 gi midi");
+        move_caret(string_pos(" midi", inputBuffer) - 1);
+        accept_completion();
+        if(inputBuffer != ".dynaria 17 25 14.5 giga midi") throw "Middle completion regression";
+        move_caret(argument_boundary(-1));
+        move_caret(caret + 4, true);
+        console_insert("base");
+        if(inputBuffer != ".dynaria 17 25 14.5 base midi") throw "Replace selection regression";
+        console_restore(false);
+        if(inputBuffer != ".dynaria 17 25 14.5 giga midi" || caret == anchor) throw "Text undo regression";
+        console_restore(true);
+        if(inputBuffer != ".dynaria 17 25 14.5 base midi") throw "Text redo regression";
+        set_console_input(".dynaria sel style=\"a b\"");
+        move_caret(argument_boundary(-1));
+        if(caret != 13) throw "Quoted argument boundary regression";
+        set_console_input("");
+    }
+}
+
 function test_at_start() {
     show_debug_message("=====DEBUG======")
     
@@ -550,4 +572,5 @@ function test_at_start() {
     __test_project_save_event_identity();
     __test_timing_values();
     __test_console_suggestions();
+    __test_console_keyboard();
 }

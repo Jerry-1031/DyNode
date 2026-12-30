@@ -344,6 +344,8 @@ function Console() constructor {
     /// @description Runs a command line.
     /// @param {String} commandLine The full command line to run.
     static run_command_line = function(commandLine) {
+        errorWord = "";
+        commandError = false;
         try {
             var tokens = command_line_split(commandLine);
             if(array_length(tokens) == 0) {
@@ -373,6 +375,7 @@ function Console() constructor {
                 }
                 
                 if(!found) {
+                    errorWord = cmd;
                     echo_warning("Command '" + cmd + "' not found.");
                     return -1;
                 }
@@ -394,7 +397,7 @@ function Console() constructor {
             var args = command_line_tokenize_from_tokens(tokens, argCountExpected);
             var result = cmdSig.execute(args, cmdVariant);
 
-            return 0;
+            return commandError ? -1 : 0;
         }
         catch(e) {
             // Includes both parsing/tokenization errors and execution errors.
@@ -424,10 +427,12 @@ function Console() constructor {
     }
 
     static echo_error = function(message) {
+        commandError = true;
         echo("[c_red]" + string(message));
     }
 
     static echo_warning = function(message) {
+        commandError = true;
         echo("[c_yellow]" + string(message));
     }
 
@@ -624,7 +629,20 @@ function dynaria_suggest(_tokens, _out) {
     var _mode = string_lower(_tokens[1]);
     if(_at == 1) {
         _out.hint = "<start bar> <end bar> (<difficulty>|@<preset>)";
-        return ["ms","sel","repeat","preset","status","cancel","stop","help"];
+        return ["ms","sel","repeat","history","preset","status","cancel","stop","help"];
+    }
+    var _ids = [];
+    if(_mode == "history" || _mode == "repeat") {
+        if(instance_exists(objMain) && _at == 2) {
+            var _records = dynaria_history();
+            _out.details = {};
+            for(var _i = array_length(_records) - 1; _i >= 0; _i--) {
+                var _entry = _records[_i];
+                array_push(_ids, _entry.tag);
+                _out.details[$ _entry.tag] = dynaria_history_line(_entry);
+            }
+        }
+        if(_mode == "history") return _ids;
     }
     var _names = variable_struct_get_names(global.dynariaPresets);
     array_sort(_names, true);
@@ -642,11 +660,12 @@ function dynaria_suggest(_tokens, _out) {
     }
     var _reuse = _mode == "sel" || _mode == "repeat";
     var _slot = _reuse ? 2 : (_mode == "ms" ? 4 : 3);
+    if(_mode == "repeat" && _at > 2 && string_starts_with(_tokens[2], "#")) _slot++;
     if(_at < _slot) {
         _out.hint = _at == _slot - 2 ? "<start ms>" : (_mode == "ms" ? "<end ms, excluded>" : "<end bar, excluded>");
         return [];
     }
-    var _choices = [];
+    var _choices = _ids;
     if(_at == _slot) {
         _out.hint = "(<difficulty>|@<preset>)  1..20";
         if(_reuse) _out.hint += (_mode == "sel" ? "  all faces in selection" : "  last range") + ", omit to reuse settings";

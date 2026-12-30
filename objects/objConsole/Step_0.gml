@@ -2,30 +2,20 @@
 if(!focusing) {
     if(keycheck_down(190)) {    // .
         focus();
-        keyboard_string = ".";
+        set_console_input(".");
         quickCommand = true;
     }
     if(keycheck_down(191)) {    // /
         focus();
-        keyboard_string = "/";
+        set_console_input("/");
         quickCommand = false;
     }
 }
 
 if(focusing) {
-    if(keycheck_down_ctrl("V")) {
-        // Paste from clipboard.
-        var clipText = clipboard_get_text();
-        keyboard_string += clipText;
-    }
-
     input_group_set("console");
+    edit_console_line();
     var _tab = keycheck_down(vk_tab, false);
-    if(_tab) keyboard_string = string_replace_all(keyboard_string, "\t", "");
-    if(keyboard_string != inputBuffer) {
-        set_console_input(keyboard_string);
-        commandHistoryPointer = -1;
-    }
 
     // At an empty prompt arrows still recall history. A typed word opens navigation.
     var _delta = keycheck_down(vk_down) - keycheck_down(vk_up);
@@ -35,10 +25,7 @@ if(focusing) {
     if(_count && (_tab || (_delta && !_recall))) {
         suggestionIndex = (suggestionIndex + _count + (_tab && shift_ishold() ? -1 : _delta)) mod _count;
         if(_tab && !shift_ishold()) {
-            var _choice = suggestion.items[suggestionIndex];
-            var _base = string_copy(inputBuffer, 1, string_length(inputBuffer) - string_length(suggestion.prefix));
-            set_console_input(_base + _choice + (!suggestion.spaced || string_ends_with(_choice, "=") ? "" : " "));
-            commandHistoryPointer = -1;
+            accept_completion();
         }
     } else if(_delta != 0) {
         commandHistoryPointer = clamp(commandHistoryPointer - _delta, -1, array_length(commandHistory) - 1);
@@ -58,7 +45,15 @@ if(focusing) {
         commandHistoryPointer = -1;
         historyOffset = 0;
         var result = console_run(inputBuffer);
-        if(ctrl_ishold() || (quickCommand && result == 0)) {
+        if(result != 0 && !ctrl_ishold()) {
+            var _word = global.console.errorWord;
+            var _pos = _word == "" ? 0 : string_last_pos(_word, inputBuffer);
+            if(_pos > 0) {
+                anchor = _pos - 1;
+                move_caret(anchor + string_length(_word), true);
+            }
+            commandFailed = true;
+        } else if(ctrl_ishold() || quickCommand) {
             unfocus();
         }
         else {
@@ -84,8 +79,3 @@ if(focusing) {
 
     input_group_reset();
 }
-
-// Update cursor position.
-
-var targetX = inputBarPadding + inputWidth - inputScroll;
-cursorX = lerp_lim_a(cursorX, targetX, 0.4, 200);
