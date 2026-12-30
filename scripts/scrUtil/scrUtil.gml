@@ -684,6 +684,13 @@ function version_cmp(vera, verb) {
 		if(_pos > 0)
 			ver = string_copy(ver, 1, _pos-1);
 
+		// Git tags and git-describe snapshots sort alpha < beta < the same stable version.
+		var _parts = regex_match_ext(ver, "^v?([0-9.]+)-(alpha|beta)([-.]([0-9]+))?$");
+		if(array_length(_parts) == 5) {
+			var _numbers = string_split(_parts[1], ".");
+			array_push(_numbers, _parts[2] == "alpha" ? "-2" : "-1", _parts[4] == "" ? "0" : _parts[4]);
+			return _numbers;
+		}
 		ver = string_replace(ver, "-dev", "@");
 		ver = string_replace(ver, "-", "@.");
 		ver = string_replace(ver, "@", ".0");

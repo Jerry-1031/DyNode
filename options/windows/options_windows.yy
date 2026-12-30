@@ -31,7 +31,7 @@
   "option_windows_texture_page":"8192x8192",
   "option_windows_use_raw_mouse":false,
   "option_windows_use_splash":false,
-  "option_windows_version":"0.2.0.4",
+  "option_windows_version":"0.2.9.0",
   "option_windows_vsync":false,
   "resourceType":"GMWindowsOptions",
   "resourceVersion":"2.0",
