@@ -43,6 +43,9 @@ class NotePoolManager {
     bool create_note(const Note& note);
     // Generate fresh IDs and linked tails before changing the live indexes.
     void import_notes(const std::vector<Note>& heads, bool replace);
+    // Editor history entries retain the IDs of heads and linked tails.
+    void patch_notes(const std::vector<std::string>& remove,
+                     const std::vector<Note>& add);
     // Copy the note while holding a shared lock.
     Note get_note(const std::string& noteID) const;
     Note get_note(int index) const {
@@ -102,6 +105,7 @@ class NotePoolManager {
 
    private:
     struct ImportBatch;
+    void append_import(ImportBatch& batch);
     struct NoteMemoryInfo {
         std::pmr::list<nptr>::iterator iter;
         nptr pointer;

@@ -13,6 +13,7 @@
 #include <taskflow/algorithm/sort.hpp>
 #include <taskflow/taskflow.hpp>
 #include <tuple>
+#include <unordered_set>
 #include <vector>
 
 #include "note.h"
@@ -256,11 +257,11 @@ struct NotePoolManager::ImportBatch {
         index.reserve(headCount);
     }
 
-    void add_head(const Note& n) {
+    void add_head(const Note& n, bool keepIds = false) {
         validate_import_head(n);
-        auto head = make(n);
+        auto head = make(n, keepIds ? &n.noteID : nullptr);
         if (head->get_note_type() == NOTE_TYPE::HOLD) {
-            auto tail = make(n);
+            auto tail = make(n, keepIds ? &n.subNoteID : nullptr);
             head->subNoteID = tail->noteID;
             tail->subNoteID = head->noteID;
             tail->type = static_cast<int>(NOTE_TYPE::SUB);
@@ -281,14 +282,20 @@ struct NotePoolManager::ImportBatch {
     const bool replace;
     const size_t first, firstHold;
 
-    nptr make(const Note& source) {
+    nptr make(const Note& source, const std::string* id) {
         auto ptr = std::allocate_shared<StoredNote>(
             std::pmr::polymorphic_allocator<StoredNote>(&pool.pool_res));
         *ptr = source;
-        do {
-            ptr->noteID = generate_note_id();
-        } while (index.contains(ptr->noteID) ||
-                 (!replace && pool.noteInfoMap.contains(ptr->noteID)));
+        if (id) {
+            if (id->empty() || index.contains(*id) || pool.noteInfoMap.contains(*id))
+                throw std::invalid_argument("Missing or duplicate patch ID");
+            ptr->noteID = *id;
+        } else {
+            do {
+                ptr->noteID = generate_note_id();
+            } while (index.contains(ptr->noteID) ||
+                     (!replace && pool.noteInfoMap.contains(ptr->noteID)));
+        }
         auto it = memory.insert(memory.end(), ptr);
         index.emplace(ptr->noteID, NoteMemoryInfo{it, ptr});
         return ptr;
@@ -305,6 +312,38 @@ struct NotePoolManager::ImportBatch {
     }
 };
 
+void NotePoolManager::patch_notes(const std::vector<std::string>& remove,
+                                  const std::vector<Note>& add) {
+    auto lock = lock_exclusive();
+    std::unordered_set<std::string> erase;
+    for (const auto& id : remove) {
+        const auto& head = *noteInfoMap.at(id).pointer;
+        if (head.get_note_type() == NOTE_TYPE::SUB || !erase.insert(id).second)
+            throw std::invalid_argument("Expected distinct note heads");
+        if (head.get_note_type() == NOTE_TYPE::HOLD) {
+            const auto& tail = *noteInfoMap.at(head.subNoteID).pointer;
+            if (tail.get_note_type() != NOTE_TYPE::SUB || tail.subNoteID != id ||
+                !erase.insert(head.subNoteID).second)
+                throw std::invalid_argument("Invalid HOLD link");
+        }
+    }
+    ImportBatch batch(*this, false, add.size());
+    for (const auto& head : add)
+        batch.add_head(head, true);
+    // All validation and allocations precede removal. Unaffected notes keep
+    // their storage and IDs, including holds crossing the range.
+    append_import(batch);
+    for (const auto& id : erase) {
+        auto it = noteInfoMap.find(id);
+        array_markdel_index(it->second);
+        noteMemoryList.erase(it->second.iter);
+        noteInfoMap.erase(it);
+    }
+    noteCount = static_cast<int>(noteInfoMap.size());
+    geometryRevision.fetch_add(1, std::memory_order_relaxed);
+    set_ooo();
+}
+
 void NotePoolManager::import_notes(const std::vector<Note>& heads,
                                    bool replace) {
     auto lock = lock_exclusive();
@@ -319,21 +358,21 @@ void NotePoolManager::import_notes(const std::vector<Note>& heads,
         noteMemoryList.swap(batch.memory);
         get_note_activation_manager().clear();
     } else {
-        // Reserve before publishing; list iterators survive splice and map node
-        // transfer.
-        noteArray.reserve(noteArray.size() + batch.notes.size());
-        holdArray.reserve(holdArray.size() + batch.holds.size());
-        noteInfoMap.reserve(noteInfoMap.size() + batch.index.size());
-        noteMemoryList.splice(noteMemoryList.end(), batch.memory);
-        noteInfoMap.merge(batch.index);
-        noteArray.insert(noteArray.end(), batch.notes.begin(),
-                         batch.notes.end());
-        holdArray.insert(holdArray.end(), batch.holds.begin(),
-                         batch.holds.end());
+        append_import(batch);
     }
     noteCount = static_cast<int>(noteInfoMap.size());
     geometryRevision.fetch_add(1, std::memory_order_relaxed);
     set_ooo();
+}
+
+void NotePoolManager::append_import(ImportBatch& batch) {
+    noteArray.reserve(noteArray.size() + batch.notes.size());
+    holdArray.reserve(holdArray.size() + batch.holds.size());
+    noteInfoMap.reserve(noteInfoMap.size() + batch.index.size());
+    noteMemoryList.splice(noteMemoryList.end(), batch.memory);
+    noteInfoMap.merge(batch.index);
+    noteArray.insert(noteArray.end(), batch.notes.begin(), batch.notes.end());
+    holdArray.insert(holdArray.end(), batch.holds.begin(), batch.holds.end());
 }
 
 Note NotePoolManager::get_note(const std::string& noteID) const {

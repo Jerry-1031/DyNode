@@ -67,6 +67,7 @@ bool noteSubsystemInitialized = false;
 }
 
 DYCORE_API double DyCore_shutdown();
+void shutdown_dynaria();
 
 // Initializes the DyCore library.
 //
@@ -147,6 +148,7 @@ DYCORE_API double DyCore_shutdown() {
             print_debug_message(std::string("DyCore shutdown failed: ") + name);
         }
     };
+    cleanup("Dynaria", [] { shutdown_dynaria(); });
     cleanup("project saves", [] { shutdown_project_saves(); });
     cleanup("Lua", [] { cancel_lua_script(); });
     cleanup("recorder", [] { shutdown_recorder(); });

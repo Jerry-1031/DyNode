@@ -94,6 +94,7 @@
     {"link":"io.gamemaker.sdfshaders-1.0.0","name":"io.gamemaker.sdfshaders-1.0.0","path":"io.gamemaker.sdfshaders-1.0.0.yyp",},
   ],
   "IncludedFiles":[
+    {"$GMIncludedFile":"","%Name":"dynaria_worker.py","CopyToMask":-1,"filePath":"datafiles","name":"dynaria_worker.py","resourceType":"GMIncludedFile","resourceVersion":"2.0",},
     {"$GMIncludedFile":"","%Name":"credits_license.txt","CopyToMask":-1,"filePath":"datafiles","name":"credits_license.txt","resourceType":"GMIncludedFile","resourceVersion":"2.0",},
     {"$GMIncludedFile":"","%Name":"Apache-2.0.txt","CopyToMask":3035426170322551022,"filePath":"datafiles/fonts","name":"Apache-2.0.txt","resourceType":"GMIncludedFile","resourceVersion":"2.0",},
     {"$GMIncludedFile":"","%Name":"NotoSansCJKkr-Black.otf","CopyToMask":3035426170322551022,"filePath":"datafiles/fonts","name":"NotoSansCJKkr-Black.otf","resourceType":"GMIncludedFile","resourceVersion":"2.0",},
@@ -414,6 +415,7 @@
     {"id":{"name":"scrInput","path":"scripts/scrInput/scrInput.yy",},},
     {"id":{"name":"scrLua","path":"scripts/scrLua/scrLua.yy",},},
     {"id":{"name":"scrMath","path":"scripts/scrMath/scrMath.yy",},},
+    {"id":{"name":"scrDynaria","path":"scripts/scrDynaria/scrDynaria.yy",},},
     {"id":{"name":"scrMcp","path":"scripts/scrMcp/scrMcp.yy",},},
     {"id":{"name":"scrNote","path":"scripts/scrNote/scrNote.yy",},},
     {"id":{"name":"scrRecorder","path":"scripts/scrRecorder/scrRecorder.yy",},},

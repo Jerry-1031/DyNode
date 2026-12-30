@@ -123,15 +123,6 @@ function mcp_chart_summary() {
     };
 }
 
-/// @description Translate a musical position, checking truncated measures at Timing changes.
-function mcp_note_time(_bar) {
-    command_check_has_timing();
-    var _time = bar_to_time_dyn(_bar);
-    if(abs(time_to_bar_dyn(_time, _time + 0.0000001) - _bar) > 0.0000001)
-        throw $"Bar position {_bar} falls beyond a truncated measure. Use the next Timing point's bar to continue.";
-    return _time;
-}
-
 /// @description Describe a visible note without its internal Hold tail.
 function mcp_note_data(_note) {
     var _tail = _note.time + _note.lastTime;
@@ -158,8 +149,8 @@ function mcp_list_notes(_args) {
     note_sort_all(true);
     var _items = [];
     var _matched = 0;
-    var _start = _args[$ "from"] == undefined ? 0 : dyc_get_note_index_lowerbound(mcp_note_time(_args.from));
-    var _end = _args[$ "to"] == undefined ? dyc_get_note_count() : dyc_get_note_index_lowerbound(mcp_note_time(_args.to));
+    var _start = _args[$ "from"] == undefined ? 0 : dyc_get_note_index_lowerbound(editor_note_time(_args.from));
+    var _end = _args[$ "to"] == undefined ? dyc_get_note_count() : dyc_get_note_index_lowerbound(editor_note_time(_args.to));
     for(var _i = _start; _i < _end; _i++) {
         var _note = dyc_get_note_at_index_direct(_i);
         if(_note.noteType == NOTE_TYPE.SUB || (_args[$ "side"] != undefined && _note.side != _args.side)) continue;
@@ -192,13 +183,13 @@ function mcp_edit_notes(_args) {
     for(var _i = 0; _i < array_length(_args.notes); _i++) {
         var _edit = _args.notes[_i];
         var _note = _args.op == "add" ? new sNoteProp({noteType: _edit.type}) : mcp_note_by_id(_edit.id);
-        if(_edit[$ "at"] != undefined) _note.time = mcp_note_time(_edit.at);
+        if(_edit[$ "at"] != undefined) _note.time = editor_note_time(_edit.at);
         if(_edit[$ "side"] != undefined) _note.side = _edit.side;
         if(_edit[$ "position"] != undefined) _note.position = _edit.position;
         if(_edit[$ "width"] != undefined) _note.width = _edit.width;
         if(_edit[$ "until"] != undefined) {
             if(_note.noteType != NOTE_TYPE.HOLD) throw "The until field applies to Hold notes only.";
-            _note.lastTime = mcp_note_time(_edit.until) - _note.time;
+            _note.lastTime = editor_note_time(_edit.until) - _note.time;
             if(_note.lastTime < 0) throw "A Hold must end at or after its head.";
         }
         array_push(_prepared, _note);
@@ -250,7 +241,7 @@ function mcp_run_command(_args) {
         case "width": case "position": case "side": case "time": case "center":
         case "snap": case "duplicate": case "deduplicate": case "expr":
         case "linear": case "cosine": case "cubic": case "catrom":
-        case "fix": case "randomize": case "purge": break;
+        case "fix": case "randomize": case "purge": case "dynaria": break;
         default: throw "Unknown MCP chart command.";
     }
     var _curve = array_contains(["linear", "cosine", "cubic", "catrom"], _name);
@@ -271,7 +262,7 @@ function mcp_run_command(_args) {
     }
     if(_curve || _name == "duplicate" || _name == "snap") command_check_has_timing();
     var _values = _args.values;
-    if(_name == "time") _values = [string_format(mcp_note_time(_args.at), 0, 10)];
+    if(_name == "time") _values = [string_format(editor_note_time(_args.at), 0, 10)];
     if(_name == "expr" && _values[0] == "") throw "Provide a non-empty expression.";
     var _variant = _command.match_variant(array_length(_values));
     if(_variant == undefined) throw "Invalid arguments for the requested command.";
@@ -309,12 +300,16 @@ function mcp_run_command(_args) {
 function mcp_chart_action(_action, _args) {
     switch(_action) {
         case "get": return mcp_chart_summary();
+        case "replace_range": return editor_replace_range(editor_note_range(_args), _args.notes);
+        case "dynaria_submit": return objManager.dynariaJobs.submit(_args);
+        case "dynaria_status": return objManager.dynariaJobs.check(_args.jobId);
+        case "dynaria_cancel": return objManager.dynariaJobs.cancel(_args.jobId);
         case "locate":
             command_check_has_timing();
             var _points = [];
             for(var _i = 0; _i < array_length(_args.points); _i++) {
                 var _point = _args.points[_i];
-                var _time = _point[$ "at"] == undefined ? _point.timeMs : mcp_note_time(_point.at);
+                var _time = _point[$ "at"] == undefined ? _point.timeMs : editor_note_time(_point.at);
                 array_push(_points, {at: mcp_bar_position(_time), timeMs: _time});
             }
             return {points: _points};

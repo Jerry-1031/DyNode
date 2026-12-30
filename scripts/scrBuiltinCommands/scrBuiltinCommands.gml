@@ -18,6 +18,7 @@ global.BUILTIN_COMMANDS = [
     CommandCubic,
     CommandCenter,
     CommandPurge,
+    CommandDynaria,
     CommandFix,
     CommandDuplicate,
     CommandDeduplicate

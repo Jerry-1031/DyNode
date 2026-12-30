@@ -191,6 +191,7 @@ analytics_init();
 // Init finished.
 
 mcpBridge = new DyNodeMcpBridge(environment_get_variable("DYNODE_MCP_BRIDGE"));
+dynariaJobs = new DynariaJobs();
 
 if(DEBUG_MODE) {
 	test_at_start();

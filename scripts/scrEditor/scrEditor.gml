@@ -504,6 +504,9 @@ function operation_get_name(opsType) {
 		case OPERATION_TYPE.EXPR:
 			_result = "ops_name_expr";
 			break;
+		case OPERATION_TYPE.REPLACE_RANGE:
+			_result = "ops_name_replace_range";
+			break;
 	}
 	return i18n_get(_result);
 }
@@ -647,6 +650,9 @@ function operation_undo() {
 				case OPERATION_TYPE.ADD:
 					operation_do(OPERATION_TYPE.REMOVE, _ops[i].fromProp);
 					break;
+				case OPERATION_TYPE.REPLACE_RANGE:
+					editor_publish_patch(_ops[i].toProp, _ops[i].fromProp);
+					break;
 				case OPERATION_TYPE.REMOVE:
 					var _inst = operation_do(OPERATION_TYPE.ADD, _ops[i].fromProp);
 					break;
@@ -678,9 +684,8 @@ function operation_undo() {
 function operation_redo() {
 	with(objEditor) {
 		if(operationPointer + 1 == operationCount) return;
-		operationPointer ++;
-		var _ops = operationStack[operationPointer].ops;
-		var _type = operationStack[operationPointer].type;
+		var _ops = operationStack[operationPointer + 1].ops;
+		var _type = operationStack[operationPointer + 1].type;
 		for(var i=0, l=array_length(_ops); i<l; i++) {
 			switch(_ops[i].opType) {
 				case OPERATION_TYPE.MOVE:
@@ -691,6 +696,9 @@ function operation_redo() {
 					break;
 				case OPERATION_TYPE.ADD:
 					var _inst = operation_do(OPERATION_TYPE.ADD, _ops[i].fromProp);
+					break;
+				case OPERATION_TYPE.REPLACE_RANGE:
+					editor_publish_patch(_ops[i].fromProp, _ops[i].toProp);
 					break;
 				case OPERATION_TYPE.REMOVE:
 				case OPERATION_TYPE.TPADD:
@@ -703,6 +711,7 @@ function operation_redo() {
 			}
 		}
 
+		operationPointer ++;
 		announcement_play(i18n_get("redo", [operation_get_name(_type), string(array_length(_ops))]));
 		note_sort_request();
 	}

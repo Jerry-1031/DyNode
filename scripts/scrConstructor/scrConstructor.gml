@@ -42,6 +42,7 @@ enum OPERATION_TYPE {
     RANDOMIZE, // special
     DUPLICATE, // special
     EXPR, // special
+    REPLACE_RANGE,
 }
 
 function sOperation(_type, _from, _to) constructor {

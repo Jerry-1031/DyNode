@@ -20,6 +20,20 @@ DYCORE_API double DyCore_insert_note(const char* prop) {
     return insert_note(note);
 }
 
+// Apply an editor range edit or its inverse in a single exclusive update.
+DYCORE_API double DyCore_patch_notes(const char* payload) {
+    try {
+        const auto patch = json::parse(payload);
+        get_note_pool_manager().patch_notes(
+            patch.at("remove").get<std::vector<std::string>>(),
+            patch.at("add").get<std::vector<Note>>());
+        return 0;
+    } catch (const std::exception& e) {
+        print_debug_message(std::string("DyCore_patch_notes: ") + e.what());
+        return -1;
+    }
+}
+
 // Deletes a single note from noteID.
 DYCORE_API double DyCore_delete_note(const char* noteID) {
     return delete_note(noteID);

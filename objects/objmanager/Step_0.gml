@@ -144,3 +144,4 @@ if(delta_time < 1000000)
 if(mcpBridge.enabled && room == rMain && instance_exists(objMain) && instance_exists(objEditor)) {
 	mcpBridge.poll();
 }
+dynariaJobs.poll();
