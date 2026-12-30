@@ -1053,6 +1053,7 @@ function load_config() {
 	
 	_check_set(_con, "theme", "themeAt");
 	global.dynariaConfig = dynaria_config(_con[$ "dynaria"]);
+	global.dynariaPresets = is_struct(_con[$ "dynariaPresets"]) ? _con.dynariaPresets : {};
 	var _style = _con[$ "style"];
 	if(is_real(_style) && _style >= 0 && _style < STYLE_COUNT && floor(_style) == ceil(_style))
 		global.style = _style;
@@ -1116,6 +1117,7 @@ function save_config() {
 		fullscreen: global.fullscreen,
 		language: i18n_get_lang(),
 		dynaria: global.dynariaConfig,
+		dynariaPresets: global.dynariaPresets,
 		updatechannel: global.updatechannel,
 		graphics: global.graphics,
 		beatlineStyle: global.beatlineStyle,
@@ -1127,7 +1129,7 @@ function save_config() {
 		analytics: global.analytics,
 		particleEffects: global.particleEffects,
 		PROJECT_COMPRESSION_LEVEL: global.PROJECT_COMPRESSION_LEVEL
-	}, true));
+	}, true, false, true));
 	
 }
 

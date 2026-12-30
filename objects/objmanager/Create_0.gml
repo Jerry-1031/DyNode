@@ -69,6 +69,7 @@ i18n_init();
 
 // Load Settings
 global.dynariaConfig = dynaria_config();
+global.dynariaPresets = {};
 
 if(DEBUG_MODE) save_config();
 
