@@ -11,6 +11,8 @@
 #region MAP FUNCTIONS
 
 function map_close(shuttingDown = false, _chartPublished = false) {
+	if(instance_exists(objManager) && variable_instance_exists(objManager.id, "mcpBridge"))
+		objManager.mcpBridge.revoke(shuttingDown);
 	// A successful project switch already invalidated old saves under the import lock.
 	if(!_chartPublished) DyCore_project_save_invalidate();
 	// A late completion belongs to the closed project, not its replacement.
@@ -794,7 +796,7 @@ function project_new(forced = false) {
 }
 
 function project_auto_save() {
-	if(objManager.mcpBridge.enabled) return;
+	if(objManager.mcpBridge.managed) return;
 	if(!instance_exists(objMain)) return;
 	if(editor_get_editmode() == 0) return;		// If in copy mode, skip this autosave.
 

@@ -5,6 +5,77 @@ function DyNodeMcpBridge(_directory) constructor {
     base = enabled ? _directory + "/" : "";
     pendingSave = undefined;
     hasChart = false;
+    managed = enabled;
+    sessionId = "";
+    client = "";
+    nextHeartbeat = 0;
+    expires = 0;
+    submitted = "";
+
+    /// @description Open a one-client invitation bound to this chart.
+    static invite = function() {
+        if(enabled) throw i18n_get("mcp_already");
+        var _local = environment_get_variable("LOCALAPPDATA");
+        if(_local == "" || os_type != os_windows) throw "MCP attachment requires Windows LOCALAPPDATA.";
+        var _root = _local + "/DyNode-MCP/";
+        if(!directory_exists(_root)) directory_create(_root);
+        var _id = random_id(20);
+        var _dir = _root + _id + "/";
+        if(directory_exists(_dir)) throw "MCP session ID collision. Try again.";
+        directory_create(_dir);
+        if(!directory_exists(_dir)) throw "Cannot create MCP session.";
+        var _info = {protocol: 1, sessionId: _id, title: dyc_chart_get_metadata().title};
+        SnapStringToFile("1", _dir + "alive");
+        SnapStringToFile(json_stringify(_info), _dir + "session.json");
+        if(!file_exists(_dir + "session.json")) throw "Cannot publish MCP session.";
+        enabled = true;
+        sessionId = _id;
+        base = _dir;
+        nextHeartbeat = current_time + 2000;
+        expires = current_time + 300000;
+        announcement_play(i18n_get("mcp_listening", [_id]), 9000);
+    };
+
+    /// @description Revoke an invitation. Never close the window or stop a manual job.
+    static revoke = function(_quiet = false) {
+        if(!enabled || managed) return;
+        enabled = false;
+        var _files = ["session.json", "alive", "pulse", "owner", "ended", "request.json", "running.json"];
+        for(var _i = 0; _i < array_length(_files); _i++) {
+            var _path = base + _files[_i];
+            if(file_exists(_path)) file_delete(_path);
+        }
+        if(submitted != "" && instance_exists(objManager)) {
+            var _jobs = objManager.dynariaJobs;
+            if(_jobs.active && _jobs.job.jobId == submitted) _jobs.cancel(submitted);
+        }
+        pendingSave = undefined;
+        submitted = "";
+        sessionId = "";
+        client = "";
+        base = "";
+        if(!_quiet) announcement_play("mcp_stopped");
+    };
+
+    /// @description Keep discovery fresh and revoke clients that disappear.
+    static heartbeat = function() {
+        if(file_exists(base + "ended")) {
+            revoke();
+            return;
+        }
+        if(current_time < nextHeartbeat) return;
+        nextHeartbeat = current_time + 2000;
+        if(client != "" && file_exists(base + "pulse")) {
+            file_delete(base + "pulse");
+            expires = current_time + 45000;
+        }
+        if(current_time >= expires || !file_exists(base + "session.json")
+            || (client != "" && !file_exists(base + "owner"))) {
+            revoke();
+            return;
+        }
+        SnapStringToFile("1", base + "alive");
+    };
 
     static reply = function(_id, _result) {
         var _path = base + "response-" + _id;
@@ -13,6 +84,10 @@ function DyNodeMcpBridge(_directory) constructor {
     };
 
     static poll = function() {
+        if(!managed) {
+            heartbeat();
+            if(!enabled) return;
+        }
         if(pendingSave != undefined) {
             if(objManager.pendingSaveRequestId != pendingSave.saveId) {
                 reply(pendingSave.id, {ok: false, error: "The editor cancelled the pending save."});
@@ -32,7 +107,28 @@ function DyNodeMcpBridge(_directory) constructor {
             _id = _message.id;
             if(!is_string(_id) || _id == "" || string_digits(_id) != _id) return;
             if(_message.protocol != 1) throw "Incompatible DyNode MCP bridge protocol.";
+            if(!managed) {
+                var _client = _message[$ "client"];
+                if(_message[$ "sessionId"] != sessionId || !is_string(_client) || _client == ""
+                    || !file_exists(base + "owner") || SnapStringFromFile(base + "owner") != _client)
+                    throw "MCP session no longer authorized.";
+                if(_message.action == "attach" && client == "") {
+                    client = _client;
+                    expires = current_time + 45000;
+                    announcement_play(i18n_get("mcp_connected", [sessionId]), 6000);
+                    reply(_id, {ok: true, data: {sessionId: sessionId, chart: mcp_chart_summary()}});
+                    return;
+                }
+                if(client != _client) throw "Attach to the shared chart first.";
+                if(_message.action == "open" || _message.action == "create")
+                    throw "An attached session cannot replace the open project. Detach first.";
+            }
             var _args = _message.args;
+            var _consoleJob = _message.action == "command" && _args.name == "dynaria";
+            if(!managed && _consoleJob) throw "Use the typed Dynaria job actions in shared sessions.";
+            if(objManager.dynariaJobs.active && !_consoleJob && !array_contains(
+                ["get", "list", "locate", "dynaria_status", "dynaria_cancel", "export"], _message.action))
+                throw "Wait for the current Dynaria job or cancel it.";
             switch(_message.action) {
                 case "create":
                 case "open":
@@ -52,7 +148,9 @@ function DyNodeMcpBridge(_directory) constructor {
                     pendingSave = {id: _id, saveId: objManager.pendingSaveRequestId, path: _args.path};
                     return;
                 default:
-                    reply(_id, {ok: true, data: mcp_chart_action(_message.action, _args)});
+                    var _data = mcp_chart_action(_message.action, _args);
+                    if(!managed && _message.action == "dynaria_submit") submitted = _data.jobId;
+                    reply(_id, {ok: true, data: _data});
                     return;
             }
             reply(_id, {ok: true, data: mcp_chart_summary()});
@@ -69,6 +167,31 @@ function DyNodeMcpBridge(_directory) constructor {
         pendingSave = undefined;
         if(_event.status < 0) reply(_save.id, {ok: false, error: string(_event.content)});
         else reply(_save.id, {ok: true, data: {path: _save.path}});
+    };
+}
+
+/// @description Grant or revoke one local MCP connection for the active project.
+function CommandMcp() : CommandSignature("mcp") constructor {
+    add_variant(1, 0, "mcp start | status | stop");
+
+    static execute = function(_args, _variant) {
+        command_check_in_editor();
+        if(!instance_exists(objManager)) throw "Editor unavailable.";
+        var _bridge = objManager.mcpBridge;
+        var _mode = string_lower(_args[0]);
+        if(_bridge.managed) {
+            if(_mode != "status") throw i18n_get("mcp_managed");
+            console_echo(i18n_get("mcp_managed"));
+            return;
+        }
+        switch(_mode) {
+            case "start": _bridge.invite(); break;
+            case "stop": _bridge.revoke(); break;
+            case "status": break;
+            default: throw "Use .mcp start, .mcp status or .mcp stop.";
+        }
+        var _key = !_bridge.enabled ? "mcp_stopped" : (_bridge.client == "" ? "mcp_listening" : "mcp_connected");
+        console_echo(i18n_get(_key, [_bridge.sessionId]));
     };
 }
 
