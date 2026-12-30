@@ -516,6 +516,31 @@ function __test_timing_values() {
         throw "Timing value validation regression";
 }
 
+/// @description Non-mutating console regression checks. Run after registering built-ins.
+function __test_console_suggestions() {
+    var _cases = [
+        [".","dynaria"], ["/mcp st","status"], [".h wi","width"], [".w 1.","1.5"], [".p 2","2.5"],
+        [".s 1 f","false"], [".snap ne","nearest"], [".dup ","2"], [".lin 8 sl","slide"],
+        [".cub tap 8 -","-2"], [".crom hold ","8"], [".cos -2 ","chain"], [".e wid=cl","clamp("],
+        [".expr wid=wid*2;po","pos"], [".dynaria 17 25 14.5 giga midi s","side_density="],
+        [".dynaria 17 25 14.5 enable_critic=f","enable_critic=false"]
+    ];
+    for(var _i = 0; _i < array_length(_cases); _i++) {
+        var _case = _cases[_i];
+        if(!array_contains(console_suggest(_case[0]).items, _case[1])) throw "Missing completion for " + _case[0];
+    }
+    if(console_suggest(".w1.5").hint != ".width 1.5" || console_suggest(".lin8").hint != ".linear 8"
+        || console_suggest(".e pos=wi").prefix != "wi" || array_length(console_suggest(".echo \"abc").items)
+        || array_contains(console_suggest(".dynaria 17 25 14.5 midi ").items,"enable_midi="))
+        throw "Unexpected completion";
+    var _args = dynaria_parse(["ms","100","500","14.5","giga","midi","side_density=0.825","confirm"], undefined);
+    if(_args.fromMs != 100 || _args.toMs != 500 || !_args.confirmTiming || !_args.options.enable_midi
+        || _args.options.side_density != 0.825) throw "Dynaria option parsing";
+    var _again = dynaria_parse(["repeat","max_chord=2"], _args);
+    if(!is_undefined(_again[$ "confirmTiming"]) || !is_undefined(_args.options[$ "max_chord"])
+        || _again.options.max_chord != 2) throw "Dynaria repeat must copy settings without consent";
+}
+
 function test_at_start() {
     show_debug_message("=====DEBUG======")
     
@@ -524,4 +549,5 @@ function test_at_start() {
     __test_lua();
     __test_project_save_event_identity();
     __test_timing_values();
+    __test_console_suggestions();
 }

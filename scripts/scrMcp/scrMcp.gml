@@ -186,6 +186,7 @@ function CommandMcp() : CommandSignature("mcp") constructor {
         if(!instance_exists(objManager)) throw "Editor unavailable.";
         var _bridge = objManager.mcpBridge;
         var _mode = string_lower(_args[0]);
+        if(_mode == "status") { with(objConsole) quickCommand = false; }
         if(_bridge.managed) {
             if(_mode != "status") throw i18n_get("mcp_managed");
             console_echo(i18n_get("mcp_managed"));

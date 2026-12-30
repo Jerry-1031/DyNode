@@ -19,12 +19,31 @@ if(focusing) {
         keyboard_string += clipText;
     }
 
+    input_group_set("console");
+    var _tab = keycheck_down(vk_tab, false);
+    if(_tab) keyboard_string = string_replace_all(keyboard_string, "\t", "");
     if(keyboard_string != inputBuffer) {
-        inputBuffer = keyboard_string;
-        cursorTimer = 0;
+        set_console_input(keyboard_string);
+        commandHistoryPointer = -1;
     }
 
-    input_group_set("console");
+    // At an empty prompt arrows still recall history. A typed word opens navigation.
+    var _delta = keycheck_down(vk_down) - keycheck_down(vk_up);
+    var _count = array_length(suggestion.items);
+    var _recall = commandHistoryPointer != -1
+        || (_delta < 0 && array_length(commandHistory) && (inputBuffer == "." || inputBuffer == "/"));
+    if(_count && (_tab || (_delta && !_recall))) {
+        suggestionIndex = (suggestionIndex + _count + (_tab && shift_ishold() ? -1 : _delta)) mod _count;
+        if(_tab && !shift_ishold()) {
+            var _choice = suggestion.items[suggestionIndex];
+            var _base = string_copy(inputBuffer, 1, string_length(inputBuffer) - string_length(suggestion.prefix));
+            set_console_input(_base + _choice + (!suggestion.spaced || string_ends_with(_choice, "=") ? "" : " "));
+            commandHistoryPointer = -1;
+        }
+    } else if(_delta != 0) {
+        commandHistoryPointer = clamp(commandHistoryPointer - _delta, -1, array_length(commandHistory) - 1);
+        set_console_input(commandHistoryPointer == -1 ? "" : commandHistory[array_length(commandHistory) - 1 - commandHistoryPointer]);
+    }
     if(keycheck_down(vk_enter) || keycheck_down_ctrl(vk_enter)) {
         // Check if is quick command.
         if(string_char_at(inputBuffer, 1) == ".") {
@@ -37,13 +56,13 @@ if(focusing) {
         // Execute command.
         array_push(commandHistory, inputBuffer);
         commandHistoryPointer = -1;
+        historyOffset = 0;
         var result = console_run(inputBuffer);
         if(ctrl_ishold() || (quickCommand && result == 0)) {
             unfocus();
         }
         else {
-            inputBuffer = "";
-            keyboard_string = inputBuffer;
+            set_console_input("");
         }
     }
 
@@ -63,24 +82,10 @@ if(focusing) {
         wheel_clear();
     }
 
-    // Handle command history navigation.
-    var pointerDelta = (keycheck_down(vk_up) - keycheck_down(vk_down));
-    if(pointerDelta != 0) {
-        commandHistoryPointer += pointerDelta;
-        commandHistoryPointer = clamp(commandHistoryPointer, -1, array_length(commandHistory) - 1);
-        if(commandHistoryPointer == -1) {
-            inputBuffer = "";
-        } else {
-            inputBuffer = commandHistory[array_length(commandHistory) - 1 - commandHistoryPointer];
-        }
-        keyboard_string = inputBuffer;
-        cursorTimer = 0;
-    }
-
     input_group_reset();
 }
 
 // Update cursor position.
 
-var targetX = inputBarPadding + scribble(inputBuffer).starting_format("mSpaceMono", colorScheme.text).get_width();
+var targetX = inputBarPadding + inputWidth - inputScroll;
 cursorX = lerp_lim_a(cursorX, targetX, 0.4, 200);

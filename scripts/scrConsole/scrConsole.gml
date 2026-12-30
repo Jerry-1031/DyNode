@@ -361,7 +361,7 @@ function Console() constructor {
                 // Single argument variation.
                 // Example: w2.5 or width2.5 to set width to 2.5 directly.
                 if(array_length(tokens) == 1) {
-                    var matches = regex_match_ext(cmd, "^([a-zA-Z]+)([-+]?[0-9]*\\.?[0-9]+)$");
+                    var matches = console_short_match(cmd);
                     if(array_length(matches) == 3) {
                         cmdSig = find_command(matches[1]);
                         if(cmdSig != undefined) {
@@ -479,4 +479,216 @@ function console_echo_error(message) {
 
 function console_echo_warning(message) {
     global.console.echo_warning(message);
+}
+/// @description Keep aliases and newly registered commands discoverable in both prompts and help.
+function console_names(_aliases) {
+    var _names = [];
+    for(var _i = 0; _i < array_length(global.console.commands); _i++) {
+        var _sig = global.console.commands[_i];
+        array_push(_names, _sig.command);
+        if(_aliases) _names = array_concat(_names, _sig.aliases);
+    }
+    return _names;
+}
+
+/// @description Parse exactly the same single-argument shorthand in the prompt and executor.
+function console_short_match(_word) {
+    return regex_match_ext(_word, "^([a-zA-Z]+)([-+]?[0-9]*\\.?[0-9]+)$");
+}
+
+/// @description Suggest remaining curve argument groups in either order.
+function console_curve_choices(_tokens, _out) {
+    var _types = ["tap","slide","hold","chain","normal","note"];
+    var _divisions = ["4","8","12","16"];
+    var _intervals = ["-2","-3","-4"];
+    for(var _i = 1; _i < array_length(_tokens) - 1; _i++) {
+        var _arg = _tokens[_i];
+        if(command_arg_check_note_type(_arg, false)) _types = [];
+        else if(regex_is_integer(_arg)) {
+            if(real(_arg) > 0) _divisions = [];
+            else if(real(_arg) < 0) _intervals = [];
+        }
+    }
+    _out.hint = "note type / +division / -interval   any order";
+    return array_concat(_types, _divisions, _intervals);
+}
+
+/// @description Complete just the trailing identifier. Do not evaluate the expression as it is typed.
+function console_expr_choices(_out) {
+    var _word = _out.prefix;
+    var _start = string_length(_word);
+    while(_start > 0 && string_pos(string_char_at(_word, _start), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") > 0)
+        _start--;
+    _out.prefix = string_delete(_word, 1, _start);
+    _out.spaced = false;
+    _out.hint = "expr   e.g. wid=wid*2";
+    return ["wid","pos","time","side","bar","abar","len","htime","etime","index","bpm","meter","tptime","pi",
+        "pow(","sin(","cos(","step(","clamp(","exp(","floor(","ceil(","round(","rand(","randr(","irand(","irandr(",
+        "btt(","ttb(","tabd("];
+}
+
+/// @description Suggest examples for open numeric fields. These lists do not restrict accepted values.
+function console_arguments(_cmd, _tokens, _out) {
+    var _at = array_length(_tokens) - 1;
+    switch(_cmd.command) {
+        case "dynaria": return dynaria_suggest(_tokens, _out);
+        case "mcp":
+            _out.details = {status: "Show sharing status and session ID", start: "Allow one client to read and edit this chart", stop: "Revoke access to this chart"};
+            return _at == 1 ? ["status","start","stop"] : [];
+        case "expr": return console_expr_choices(_out);
+        case "linear": case "cosine": case "cubic": case "catrom":
+            return console_curve_choices(_tokens, _out);
+        case "side":
+            if(_at == 2) {
+                _out.hint = "Keep visual width?";
+                return ["true","false","1","0"];
+            }
+            _out.hint = "0 front / 1 left / 2 right";
+            return _at == 1 ? ["0","1","2"] : [];
+        case "echo": _out.hint = "<text>"; return [];
+    }
+    if(_at != 1) return [];
+    switch(_cmd.command) {
+        case "snap":
+            _out.hint = "pre | post | nearest";
+            return ["pre","post","nearest","prev","previous","next","after","near","around"];
+        case "help": return console_names(_out.prefix != "");
+        case "width": _out.hint = "<width> > 0"; return ["1","1.5","2","0.5"];
+        case "position": _out.hint = "<position>   2.5 = center"; return ["2.5","1.25","3.75"];
+        case "time":
+            _out.hint = "<absolute time in ms>";
+            if(instance_exists(objMain)) return [string_format(objMain.nowTime, 0, 3)];
+            return [];
+        case "duplicate": _out.hint = "<repeat count>"; return ["1","2","3","4","8"];
+        default:
+            if(array_length(_cmd.variants)) _out.hint = _cmd.variants[0].description;
+            return [];
+    }
+}
+
+/// @description Compute candidates on edits. An unfinished quote or escape is normal while typing.
+function console_suggest(_line) {
+    var _out = {items: [], prefix: "", hint: "", details: undefined, spaced: true};
+    if(_line == "") return _out;
+    var _tokens;
+    try {
+        _tokens = global.console.command_line_split(_line);
+    } catch(_err) {
+        return _out;
+    }
+    if(!array_length(_tokens)) return _out;
+    var _leader = string_char_at(_line, 1);
+    if(_leader == "." || _leader == "/") _tokens[0] = string_delete(_tokens[0], 1, 1);
+    if(string_ord_at(_line, string_length(_line)) <= 32) array_push(_tokens, "");
+    var _at = array_length(_tokens) - 1;
+    var _word = _tokens[_at];
+    if(_word != "" && !string_ends_with(_line, _word)) return _out;
+    _out.prefix = _word;
+    var _cmd = global.console.find_command(_tokens[0]);
+    var _choices;
+    if(is_undefined(_cmd)) {
+        var _match = console_short_match(_tokens[0]);
+        if(array_length(_match) == 3) {
+            var _short = global.console.find_command(_match[1]);
+            if(!is_undefined(_short) && array_contains(["linear","cosine","catrom","cubic","duplicate","width","position","time","side"], _short.command)) {
+                _out.hint = "." + _short.command + " " + _match[2];
+                if(_at > 0) _out.hint += "   Separate the first number to add arguments.";
+                return _out;
+            }
+        }
+    }
+    if(_at == 0) {
+        _choices = console_names(_word != "");
+        if(!is_undefined(_cmd)) {
+            var _index = array_get_index(_choices, _word);
+            if(_index > 0) {
+                array_delete(_choices, _index, 1);
+                array_insert(_choices, 0, _word);
+            }
+            if(array_length(_cmd.variants)) _out.hint = _cmd.variants[0].description;
+        }
+    } else {
+        if(is_undefined(_cmd)) return _out;
+        _choices = console_arguments(_cmd, _tokens, _out);
+    }
+    for(var _i = 0; _i < array_length(_choices); _i++) {
+        var _item = _choices[_i];
+        if(_out.prefix == "" || string_starts_with(_item, _out.prefix)) array_push(_out.items, _item);
+    }
+    return _out;
+}
+
+/// @description Only suggest valid next tokens, including presets created during this session.
+function dynaria_suggest(_tokens, _out) {
+    var _at = array_length(_tokens) - 1;
+    var _mode = string_lower(_tokens[1]);
+    if(_at == 1) {
+        _out.hint = "<start bar> <end bar> (<difficulty>|@<preset>)";
+        return ["ms","sel","repeat","preset","status","cancel","stop","help"];
+    }
+    var _names = variable_struct_get_names(global.dynariaPresets);
+    array_sort(_names, true);
+    switch(_mode) {
+        case "status": case "cancel": case "stop": return [];
+        case "help": return _at == 2 ? ["advanced", "preset"] : [];
+        case "preset":
+            if(_at == 2) return ["save","list","show","delete"];
+            if(_at != 3 || _tokens[2] == "list") return [];
+            if(_tokens[2] == "save") {
+                _out.hint = "<name>  Save last settings (overwrites an existing name)";
+                return [];
+            }
+            return _names;
+    }
+    var _reuse = _mode == "sel" || _mode == "repeat";
+    var _slot = _reuse ? 2 : (_mode == "ms" ? 4 : 3);
+    if(_at < _slot) {
+        _out.hint = _at == _slot - 2 ? "<start ms>" : (_mode == "ms" ? "<end ms, excluded>" : "<end bar, excluded>");
+        return [];
+    }
+    var _choices = [];
+    if(_at == _slot) {
+        _out.hint = "(<difficulty>|@<preset>)  1..20";
+        if(_reuse) _out.hint += (_mode == "sel" ? "  all faces in selection" : "  last range") + ", omit to reuse settings";
+        for(var _i = 0; _i < array_length(_names); _i++) array_push(_choices, "@" + _names[_i]);
+        if(!_reuse && string_pos("=", _tokens[_at]) == 0) {
+            array_push(_choices, "difficulty=");
+            return _choices;
+        }
+    }
+    var _word = _tokens[_at];
+    var _eq = string_pos("=", _word);
+    var _fields = dynaria_fields();
+    if(_eq > 0) {
+        var _key = string_copy(_word, 1, _eq - 1);
+        var _spec = _fields[$ _key];
+        if(is_undefined(_spec)) {
+            _out.hint = "Unknown option. Try .dynaria help advanced";
+            return [];
+        }
+        _out.hint = _key + "=" + dynaria_field_hint(_key);
+        if(is_string(_spec[0])) {
+            for(var _i = 0; _i < array_length(_spec); _i++) array_push(_choices, _key + "=" + _spec[_i]);
+        }
+        return _choices;
+    }
+    var _used = {};
+    for(var _i = _slot; _i < _at; _i++) {
+        var _part = string_lower(_tokens[_i]);
+        if(array_contains(["auto","base","giga"], _part)) _used.model = true;
+        else if(_part == "midi") _used.enable_midi = true;
+        else if(_part == "confirm") _used.confirm = true;
+        else if(string_pos("=", _part) > 1) _used[$ string_split(_part, "=")[0]] = true;
+        else if(_i == _slot && regex_is_real(_part)) _used.difficulty = true;
+    }
+    if(is_undefined(_used[$ "model"])) array_push(_choices, "auto","base","giga");
+    if(is_undefined(_used[$ "enable_midi"])) array_push(_choices, "midi");
+    if(is_undefined(_used[$ "confirm"])) array_push(_choices, "confirm");
+    var _keys = variable_struct_get_names(_fields);
+    array_sort(_keys, true);
+    for(var _i = 0; _i < array_length(_keys); _i++) {
+        var _key = _keys[_i];
+        if(is_undefined(_used[$ _key])) array_push(_choices, _key + "=");
+    }
+    return _choices;
 }

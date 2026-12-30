@@ -8,7 +8,7 @@ draw_rectangle(0, BASE_RES_H - inputBarHeight, BASE_RES_W, BASE_RES_H, false);
 scribble(inputBuffer)
     .starting_format("mSpaceMono", colorScheme.text)
     .align(fa_left, fa_middle)
-    .draw(inputBarPadding, BASE_RES_H - inputBarHeight / 2);
+    .draw(inputBarPadding - inputScroll, BASE_RES_H - inputBarHeight / 2);
 
 // Draw cursor.
 
@@ -38,3 +38,58 @@ for(var i = 0; i < array_length(messages); i++) {
         .align(fa_left, fa_middle)
         .draw(messageBarPadding, msgY);
 }
+// Draw a short, scrolling list at the beginning of the token being completed.
+var _count = array_length(suggestion.items);
+var _hint = suggestion.hint;
+if(!_count && _hint == "") return;
+var _rows = min(6, _count);
+var _first = clamp(suggestionIndex - 3, 0, _count - _rows);
+var _pad = inputBarPadding;
+var _bottom = BASE_RES_H - inputBarHeight;
+var _caret = _pad + inputWidth - inputScroll;
+var _prefixWidth = scribble(suggestion.prefix).starting_format("mSpaceMono", colorScheme.text).get_width();
+var _width = 0;
+var _labels = [];
+for(var _i = 0; _i < _rows; _i++) {
+    var _idx = _first + _i;
+    var _label = scribble(suggestion.items[_idx]).starting_format("mSpaceMono",
+        _idx == suggestionIndex ? colorScheme.text : c_ltgray).align(fa_left, fa_middle);
+    _width = max(_width, _label.get_width() + 2 * _pad);
+    array_push(_labels, _label);
+}
+if(_count) {
+    var _choice = suggestion.items[suggestionIndex];
+    if(is_struct(suggestion.details)) _hint = suggestion.details[$ _choice] ?? _hint;
+    var _ghost = string_delete(_choice, 1, string_length(suggestion.prefix));
+    scribble("[c_gray]" + _ghost).starting_format("mSpaceMono", colorScheme.text).align(fa_left, fa_middle)
+        .draw(_caret, BASE_RES_H - inputBarHeight / 2);
+    if(string_ends_with(_choice, "=")) {
+        var _key = string_delete(_choice, string_length(_choice), 1);
+        _hint = _choice + dynaria_field_hint(_key);
+    }
+    var _left = clamp(_caret - _prefixWidth - _pad, 0, BASE_RES_W - _width);
+    _bottom -= messageBarHeight * _rows;
+    draw_set_color_alpha(colorScheme.background, 0.94);
+    draw_rectangle(_left, _bottom, _left + _width, BASE_RES_H - inputBarHeight, false);
+    var _selectedY = _bottom + (suggestionIndex - _first) * messageBarHeight;
+    draw_set_color_alpha(colorScheme.text, 0.14);
+    draw_rectangle(_left, _selectedY, _left + _width, _selectedY + messageBarHeight, false);
+    draw_set_color_alpha(colorScheme.text, 1);
+    for(var _i = 0; _i < _rows; _i++)
+        _labels[_i].draw(_left + _pad, _bottom + (_i + 0.5) * messageBarHeight);
+    if(_count > _rows) {
+        var _unit = messageBarHeight * _rows / _count;
+        draw_set_color_alpha(colorScheme.text, 0.65);
+        draw_rectangle(_left + _width - 2, _bottom + _first * _unit,
+            _left + _width, _bottom + (_first + _rows) * _unit, false);
+    }
+}
+if(_hint != "") {
+    var _label = scribble(_hint).starting_format("mSpaceMono", c_ltgray).align(fa_left, fa_middle);
+    _width = _label.get_width() + 2 * _pad;
+    var _left = clamp(_caret - _prefixWidth - _pad, 0, max(0, BASE_RES_W - _width));
+    draw_set_color_alpha(colorScheme.background, 0.94);
+    draw_rectangle(_left, _bottom - messageBarHeight, _left + _width, _bottom, false);
+    _label.draw(_left + _pad, _bottom - messageBarHeight * 0.5);
+}
+draw_set_color_alpha(c_white, 1);

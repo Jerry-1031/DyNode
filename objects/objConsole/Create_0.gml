@@ -42,7 +42,8 @@ function focus() {
 function unfocus() {
     quickCommand = false;
     focusing = false;
-    inputBuffer = "";
+    set_console_input("");
+    commandHistoryPointer = -1;
     call_later(1, time_source_units_frames, function() {
         input_check_group_reset();
     });
@@ -51,4 +52,19 @@ function unfocus() {
 
 function get_current_visible_lines() {
     return quickCommand ? min(visibleLines, 3) : visibleLines;
+}
+suggestion = console_suggest("");
+suggestionIndex = 0;
+inputScroll = 0;
+inputWidth = 0;
+
+/// @description Refresh the list and scroll long commands to keep the caret on screen.
+function set_console_input(_line) {
+    inputBuffer = _line;
+    keyboard_string = _line;
+    cursorTimer = 0;
+    suggestion = console_suggest(_line);
+    suggestionIndex = 0;
+    inputWidth = scribble(_line).starting_format("mSpaceMono", colorScheme.text).get_width();
+    inputScroll = max(0, inputWidth + inputBarPadding * 2 - BASE_RES_W);
 }
