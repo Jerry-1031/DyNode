@@ -68,6 +68,7 @@ theme_init();
 i18n_init();
 
 // Load Settings
+global.dynariaConfig = dynaria_config();
 
 if(DEBUG_MODE) save_config();
 
@@ -192,6 +193,7 @@ analytics_init();
 
 mcpBridge = new DyNodeMcpBridge(environment_get_variable("DYNODE_MCP_BRIDGE"));
 dynariaJobs = new DynariaJobs();
+dynariaMissing = DyCore_dynaria("configure", json_stringify(global.dynariaConfig)) != "";
 
 if(DEBUG_MODE) {
 	test_at_start();

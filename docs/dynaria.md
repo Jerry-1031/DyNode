@@ -4,7 +4,11 @@
 
 此功能适用于 Windows 版 DyNode。手工制谱无需安装 Python。自动生成需要本机有 [Dynaria](https://github.com/PurpleDuck810/Dynaria) 的公共 Python API（从 `4011345` 起），以及已准备好的模型、分轨和 MERT 环境。建议使用 Python 3.11，并先在该环境里完成一次整曲推理。MIDI 选项还需要 Basic Pitch。
 
-默认采用以下目录结构。仅使用可信的本地代码和权重。
+## 启动页设置
+
+在启动页右侧，点击 **Language 下方的「Dynaria 设置」**。未找到可用环境时，启动页会提示手动配置，仍可正常打开工程和手工制谱。启动时只检查路径，点击「检查运行环境」或开始生成才启动 Python。仅选择可信的本地代码、解释器和权重。
+
+三个路径都可以留空，也可以点「浏览…」或直接输入绝对路径。以这套布局为例，解压后无需修改系统 PATH。
 
 ```text
 父目录/
@@ -20,7 +24,39 @@
     ...
 ```
 
-也可在启动编辑器前设置环境变量 `DYNARIA_ROOT`（仓库绝对路径）和可选的 `DYNARIA_PYTHON`（解释器绝对路径）。在 IDE 或临时解压目录运行时，推荐显式指定前者。工作进程默认设置 `HF_HUB_OFFLINE=1`，请确保执行推理的用户能访问已缓存的模型。如使用自定义 Hugging Face 缓存，请设置对应的 `HF_HOME`。
+| 设置 | 默认行为 |
+| --- | --- |
+| Dynaria 目录 | 先找 `DyNode.exe` 所在目录内带解释器和 `src/inference.py` 的 `Dynaria`，再找与编辑器目录并列的 `Dynaria`。手动选择时请选包含 `src` 的根目录。 |
+| Python 解释器 | 先找 Dynaria 下的 `.venv/Scripts/python.exe`，再找 `python/python.exe`。其他虚拟环境请直接选择对应的 `python.exe`。 |
+| 歌曲分析缓存目录 | 默认使用 Dynaria 下的 `workspace_cache`。自定义时选一个可写的目录，歌曲子目录由程序创建。 |
+| 推理设备 | 自动交给 Dynaria 选择，也可指定 CUDA 或 CPU。 |
+| 空闲释放 | 默认 5 分钟，允许 1 至 120 分钟。仅释放后台进程和驻留模型，磁盘缓存继续保留。 |
+
+点「检查运行环境」会用当前填写的路径导入 Dynaria，显示 Python、PyTorch、显卡和模型文件信息，并试写缓存目录。检查不执行整曲推理，也不安装依赖。工作进程默认使用 `HF_HUB_OFFLINE=1`，MERT 需要提前下载。自定义 Hugging Face 模型缓存请设置 `HF_HOME`，它和歌曲缓存相互独立。
+
+点「保存」后立即生效，设置写入 `DyNode.exe` 旁边已有的 `config.json`。旧版配置缺少此项时自动使用默认值。「恢复自动识别」会清空手动路径，设备和空闲时间也会恢复默认，点「保存」后才生效。以下仅展示对应字段，请保留其他配置。
+
+```json
+{
+  "dynaria": {
+    "root": "",
+    "python": "",
+    "cache": "",
+    "device": "auto",
+    "idleMinutes": 5
+  }
+}
+```
+
+例如希望把歌曲缓存放在其他盘，只需将 `cache` 设为 `"E:/DynariaCache"`。启动前设置的环境变量 `DYNARIA_ROOT`、`DYNARIA_PYTHON`、`DYNARIA_CACHE` 分别优先于对应的编辑器设置。受环境变量控制的输入框会锁定，移除环境变量并重启后可再次编辑。
+
+## 歌曲缓存
+
+默认和 Dynaria WebUI 共用 `workspace_cache/song_<音频文件 MD5 的前 12 位>/`。相同文件换目录、换工程、换难度或重启编辑器，仍能复用同一份分析结果。重新编码或修改文件标签可能产生新的缓存。自定义路径只影响 DyNode 发起的任务，不会改写 WebUI 设置，也不会迁移或删除原缓存。
+
+- `stems/` 保存四条分轨，`mert_v2.npz` 保存音频特征。开启自动 MIDI 提取时可补充 `midi.npz`。这些文件默认不会写到歌曲或谱面目录。
+- 生成过程先使用私有临时目录，分段处理完成后再校验并写入共享缓存。已有可用文件会复用。选段音符依然按当前参数生成，撤销谱面编辑不删除歌曲缓存。
+- 磁盘缓存不会随空闲超时自动清理。需要释放空间时，先关闭相关编辑器和 WebUI，确认目录内没有要保留的其他文件，再移除对应的歌曲缓存。下次使用会重新分析。
 
 ## 编辑器命令
 
@@ -67,7 +103,7 @@
 - `dynaria_status` 和 `dynaria_cancel` 接收 `{"jobId":"..."}`。每个编辑器只运行一个任务，并保留最后一次任务的状态。状态包括 `running`、`completed`、`cancelled` 和 `failed`。只有编辑器完成写入后才会返回 `completed`。可从 `edit` 获取新增、删除、受保护和跳过数量。
 - `replace_range` 直接接收相同的范围以及非空 `notes` 数组。音符使用 dynaria-dynode-v1 的 `face`、`type`、`pos`（中心）、`width`（完整宽度）、`time_ms` 和 `duration_ms`。普通键和滑键的持续时间填 0。用绝对时间在全曲定位，勿再次叠加偏移。
 
-首次生成按需启动隐藏的本地进程。每个编辑器有独立的临时目录和 Windows Job Object。任务间可复用相同模型和特征，已有 WebUI 缓存以只读方式使用。空闲 5 分钟后自动释放，单任务超时 30 分钟。整个流程无需启动 WebUI、HTTP 服务或 MCP 客户端。
+首次生成按需启动隐藏的本地进程。每个编辑器有独立的临时目录和 Windows Job Object。`cacheHit` 表示已复用歌曲的分轨和 MERT 特征，仍可能需要补提 MIDI。`modelHit` 表示复用了工作进程中已加载的模型。进程按设置的空闲时间释放，单任务超时 30 分钟。整个流程无需启动 WebUI、HTTP 服务或 MCP 客户端。
 
 ## 验证
 
@@ -76,4 +112,7 @@
 ```powershell
 python tests/dynaria_bridge.py "C:/path/to/DyNode.exe"
 python tests/dynaria_bridge.py "C:/path/to/DyNode.exe" --chart "C:/path/to/chart.dyn" --bars 17 25 --timing-audio "C:/path/to/audio.mp3"
+python tests/dynaria_bridge.py "C:/path/to/DyNode.exe" --chart "C:/path/to/chart.dyn" --test-cache
 ```
+
+`--test-cache` 使用带中文和空格的临时缓存目录，首次会重新分轨。测试会释放工作进程后再生成一次，检查四轨、MERT 和 MIDI 文件的大小和修改时间是否保持不变。

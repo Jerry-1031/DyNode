@@ -2,6 +2,7 @@
 // calls these entry points. The chart and editor state never leave DyNode.
 #include "DyCore.h"
 #include "api.h"
+#include "dynariaSettings.h"
 #include "utils.h"
 
 #include <fstream>
@@ -13,38 +14,31 @@ namespace {
 HANDLE worker = nullptr;
 HANDLE group = nullptr;
 fs::path session;
+nlohmann::json settings = nlohmann::json::object();
 
 bool running() {
     return worker && WaitForSingleObject(worker, 0) == WAIT_TIMEOUT;
-}
-
-fs::path configured_path(const wchar_t* key, const fs::path& fallback) {
-    const auto* value = _wgetenv(key);
-    auto path = value && *value ? fs::path(value) : fallback;
-    if (!path.is_absolute())
-        throw std::runtime_error("Dynaria paths must be absolute.");
-    return path.lexically_normal();
 }
 
 std::wstring quoted(const fs::path& path) {
     return L"\"" + path.wstring() + L"\"";
 }
 
-void launch() {
-    const auto base = get_program_path().lexically_normal();
-    auto folder = base.filename().empty() ? base.parent_path() : base;
-    const auto root = configured_path(L"DYNARIA_ROOT", folder.parent_path() / L"Dynaria");
-    const auto python = configured_path(L"DYNARIA_PYTHON", root / L".venv/Scripts/python.exe");
-    const auto script = folder / L"dynaria_worker.py";
-    if (!fs::is_regular_file(root / L"src/inference.py") || !fs::is_regular_file(python))
-        throw std::runtime_error("Set DYNARIA_ROOT and check the Dynaria .venv or DYNARIA_PYTHON.");
-    if (!fs::is_regular_file(script))
-        throw std::runtime_error("Missing dynaria_worker.py beside DyNode.");
+void launch(const DynariaPaths& paths, bool probe = false) {
+    if (!paths.issue.empty())
+        throw std::runtime_error("Check Dynaria settings: " + paths.issue);
+    const auto& python = paths.python;
 
     const auto path = fs::temp_directory_path() / ("dynode-ai-" + random_string(24));
     if (!fs::create_directory(path))
         throw std::runtime_error("Could not create a private Dynaria directory.");
     session = path;
+    std::ofstream config;
+    config.exceptions(std::ios::failbit | std::ios::badbit);
+    config.open(session / "settings.json", std::ios::binary);
+    config << nlohmann::json{{"cache", wstringToUtf8(paths.cache.wstring())},
+                             {"device", paths.device}, {"probe", probe}};
+    config.close();
     // Windows venv launchers create another process. Bind the entire tree
     // before any Python code runs, so cancel and editor exit release the GPU.
     group = CreateJobObjectW(nullptr, nullptr);
@@ -53,12 +47,12 @@ void launch() {
     if (!group || !SetInformationJobObject(group, JobObjectExtendedLimitInformation,
                                             &limits, sizeof(limits)))
         throw std::runtime_error("Cannot create the Dynaria process group.");
-    auto cmd = quoted(python) + L" -I -X utf8 " + quoted(script) + L" " + quoted(session);
+    auto cmd = quoted(python) + L" -I -X utf8 " + quoted(paths.script) + L" " + quoted(session);
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION proc{};
     if (!CreateProcessW(python.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, root.c_str(),
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, paths.root.c_str(),
                         &startup, &proc))
         throw std::runtime_error("Could not launch Dynaria Python.");
     worker = proc.hProcess;
@@ -87,6 +81,21 @@ void shutdown_dynaria() {
     }
 }
 
+void start_dynaria_probe(const DynariaPaths& paths) {
+    shutdown_dynaria();
+    launch(paths, true);
+}
+
+std::string poll_dynaria_probe() {
+    std::ifstream file(session / "status.json", std::ios::binary);
+    if (file) {
+        auto result = nlohmann::json::parse(file);
+        return result.at("message").get<std::string>();
+    }
+    if (!running()) throw std::runtime_error("Python exited before reporting its environment.");
+    return {};
+}
+
 // No command line or Python source is accepted from a chart or a client.
 // submit returns an empty string on success. poll returns the latest atomic
 // status document, or an empty string while Python is starting.
@@ -94,6 +103,17 @@ DYCORE_API const char* DyCore_dynaria(const char* action, const char* payload) {
     static std::string reply;
     try {
         const std::string_view op(action);
+        if (op == "configure") {
+            auto next = nlohmann::json::parse(payload);
+            if (next != settings) shutdown_dynaria();
+            settings = std::move(next);
+            reply = dynaria_paths(settings).issue;
+            return reply.c_str();
+        }
+        if (op == "settings") {
+            reply = dynaria_dialog(settings, nlohmann::json::parse(payload));
+            return reply.c_str();
+        }
         if (op == "stop") {
             shutdown_dynaria();
             return "";
@@ -101,7 +121,7 @@ DYCORE_API const char* DyCore_dynaria(const char* action, const char* payload) {
         if (op == "submit") {
             if (!running()) {
                 shutdown_dynaria();
-                launch();
+                launch(dynaria_paths(settings));
             }
             fs::remove(session / "status.json");
             std::ofstream file;

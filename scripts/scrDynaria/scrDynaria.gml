@@ -1,3 +1,40 @@
+/// @description Only accept supported fields from config.json, including older files.
+function dynaria_config(_data = undefined) {
+    var _out = {root: "", python: "", cache: "", device: "auto", idleMinutes: 5};
+    if(!is_struct(_data)) return _out;
+    var _fields = ["root", "python", "cache"];
+    for(var _i = 0; _i < array_length(_fields); _i++) {
+        var _key = _fields[_i];
+        if(is_string(_data[$ _key])) _out[$ _key] = _data[$ _key];
+    }
+    if(array_contains(["auto", "cuda", "cpu"], _data[$ "device"])) _out.device = _data.device;
+    var _minutes = _data[$ "idleMinutes"];
+    if(is_real(_minutes) && _minutes >= 1 && _minutes <= 120) _out.idleMinutes = floor(_minutes);
+    return _out;
+}
+
+/// @description Settings are owned by the editor, never by a chart or generation request.
+function dynaria_show_settings() {
+    if(!instance_exists(objManager) || objManager.dynariaJobs.active) return;
+    var _labels = {};
+    var _keys = ["title", "hint", "root", "python", "cache", "browse", "device", "idle", "reset", "check", "save", "cancel", "automatic", "invalid", "worker", "ready", "checking"];
+    for(var _i = 0; _i < array_length(_keys); _i++) {
+        var _key = _keys[_i];
+        _labels[$ _key] = i18n_get("dynaria_cfg_" + _key);
+    }
+    var _raw = DyCore_dynaria("settings", json_stringify(_labels));
+    if(_raw == "") return;
+    if(string_ord_at(_raw, 1) != 123) {
+        announcement_error(_raw);
+        return;
+    }
+    global.dynariaConfig = dynaria_config(json_parse(_raw));
+    var _issue = DyCore_dynaria("configure", json_stringify(global.dynariaConfig));
+    save_config();
+    if(_issue == "") announcement_play("dynaria_cfg_saved");
+    else announcement_warning("dynaria_cfg_missing", 8000);
+}
+
 /// @description Translate a musical position, checking truncated measures at Timing changes.
 function editor_note_time(_bar) {
     command_check_has_timing();
@@ -228,7 +265,7 @@ function DynariaJobs() constructor {
 
     static poll = function() {
         if(!active) {
-            if(warm && current_time - idleSince > 300000) stop();
+            if(warm && current_time - idleSince > global.dynariaConfig.idleMinutes * 60000) stop();
             return;
         }
         if(current_time < nextPoll) return;

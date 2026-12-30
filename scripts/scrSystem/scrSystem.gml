@@ -1050,6 +1050,7 @@ function load_config() {
 	}
 	
 	_check_set(_con, "theme", "themeAt");
+	global.dynariaConfig = dynaria_config(_con[$ "dynaria"]);
 	var _style = _con[$ "style"];
 	if(is_real(_style) && _style >= 0 && _style < STYLE_COUNT && floor(_style) == ceil(_style))
 		global.style = _style;
@@ -1112,6 +1113,7 @@ function save_config() {
 		ANNOUNCEMENT_MAX_LIMIT: global.ANNOUNCEMENT_MAX_LIMIT,
 		fullscreen: global.fullscreen,
 		language: i18n_get_lang(),
+		dynaria: global.dynariaConfig,
 		updatechannel: global.updatechannel,
 		graphics: global.graphics,
 		beatlineStyle: global.beatlineStyle,

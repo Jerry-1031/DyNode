@@ -103,7 +103,7 @@ def test_patch(editor):
     print("PASS: protected holds, half-open boundaries, undo/redo and history isolation.")
 
 
-def test_generation(editor, chart, bounds):
+def test_generation(editor, chart, bounds, cache=None):
     call = editor.call
     scratch = editor.root / "source.dyn"
     shutil.copyfile(chart, scratch)
@@ -135,6 +135,8 @@ def test_generation(editor, chart, bounds):
         assert outcome["status"] == "completed"
         if iteration:
             assert outcome["modelHit"] and outcome["cacheHit"]
+        elif cache is not None:
+            assert not outcome["cacheHit"]
         replacement = editor.notes()
         lo, hi = job["range"]["startMs"], job["range"]["endMs"]
         kept = [n for n in original if not lo <= n["timeMs"] < hi or (n.get("endMs") or n["timeMs"]) > hi]
@@ -149,6 +151,22 @@ def test_generation(editor, chart, bounds):
         assert call("undo")["changed"] and editor.notes() == original
     call("command", name="dynaria", values=["stop"])
     print("PASS: cancellation, error, warm inference, outside notes and exact single-step undo/redo.")
+    if cache is not None:
+        def inventory():
+            return {p.relative_to(cache): (p.stat().st_size, p.stat().st_mtime_ns)
+                    for p in cache.rglob("*") if p.is_file()}
+
+        before = inventory()
+        assert len(before) == 6 and all(p.parts[0].startswith("song_") for p in before)
+        assert {p.name for p in before} == {
+            "bass.wav", "drums.wav", "other.wav", "vocals.wav", "mert_v2.npz", "midi.npz",
+        }
+        outcome = editor.wait(call("dynaria_submit", **args))
+        assert outcome["status"] == "completed" and outcome["cacheHit"] and not outcome["modelHit"]
+        assert call("undo")["changed"] and editor.notes() == original
+        call("command", name="dynaria", values=["stop"])
+        assert inventory() == before
+        print("PASS: persistent custom cache reused after worker restart without rewriting files.")
 
 
 def test_timing(editor, audio):
@@ -175,14 +193,21 @@ if __name__ == "__main__":
     parser.add_argument("exe", type=Path)
     parser.add_argument("--chart", type=Path, help="Optional .dyn with attached audio for integration checks.")
     parser.add_argument("--bars", type=float, nargs=2, default=(17, 25))
+    parser.add_argument("--test-cache", action="store_true", help="Exercise a fresh cache and restart the worker.")
     parser.add_argument("--timing-audio", type=Path, help="Audio with onsets throughout 20-28s for a meter change.")
     args = parser.parse_args()
+    if args.test_cache and not args.chart:
+        parser.error("--test-cache requires --chart")
     with tempfile.TemporaryDirectory() as directory:
+        cache = None
+        if args.test_cache:
+            cache = Path(directory).resolve() / "歌曲 缓存"
+            os.environ["DYNARIA_CACHE"] = str(cache)
         bridge = Bridge(Path(directory), args.exe.resolve())
         try:
             test_patch(bridge)
             if args.chart:
-                test_generation(bridge, args.chart, dict(zip(("from", "to"), args.bars)))
+                test_generation(bridge, args.chart, dict(zip(("from", "to"), args.bars)), cache)
             if args.timing_audio:
                 test_timing(bridge, args.timing_audio.resolve())
         finally:

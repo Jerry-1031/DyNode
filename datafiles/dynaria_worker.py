@@ -6,8 +6,10 @@ import math
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
+from zipfile import BadZipFile
 
 
 def publish(session, status):
@@ -88,28 +90,125 @@ def section_notes(result, start, end):
                        width=note["width"], time_ms=head, duration_ms=duration)
 
 
-class Engine:
-    def __init__(self, session):
-        self.session = session
-        self.route = self.models = None
+def valid_features(cache):
+    if not cache.ready:
+        return False
+    import numpy as np
+    import soundfile as sf
 
-    def cache_for(self, audio, api):
-        # Use complete WebUI features when available. Never write into the
-        # WebUI's cache: cancelled tasks can only leave private session files.
+    try:
+        for stem in cache.stems.values():
+            with sf.SoundFile(stem) as f:
+                if not f.frames:
+                    return False
+                f.seek(f.frames - 1)
+                if len(f.read(1)) != 1:
+                    return False
+        with np.load(cache.mert_path, allow_pickle=False) as data:
+            features = data["mert"]
+            return (features.ndim == 2 and features.shape[1] == 768 and features.shape[0] > 0
+                    and float(data["fps"]) > 0)
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, BadZipFile):
+        return False
+
+
+def valid_midi(path):
+    if not path.is_file():
+        return False
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            return all(data[key].ndim == 2 for key in ("other", "bass", "vocals"))
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile):
+        return False
+
+
+class SongCache:
+    """Use Dynaria's song key and filenames. Keep in-progress files private."""
+
+    def __init__(self, engine, audio, api, midi):
         digest = hashlib.md5(usedforsecurity=False)
         with audio.open("rb") as f:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 digest.update(chunk)
         key = digest.hexdigest()[:12]
-        web = Path("workspace_cache") / f"song_{key}"
-        local = self.session / key
+        self.folder = engine.cache_root / f"song_{key}"
+        self.shared = api.AudioCache(self.folder / "stems", self.folder / "mert_v2.npz",
+                                     self.folder / "midi.npz")
+        self.hit = valid_features(self.shared)
+        self.add_midi = midi and not valid_midi(self.shared.midi_path)
+        local = engine.session / key
         local.mkdir(exist_ok=True)
-        cache = api.AudioCache(web / "stems", web / "mert_v2.npz")
-        if cache.ready:
-            if (web / "midi.npz").is_file() and not (local / "midi.npz").exists():
-                shutil.copyfile(web / "midi.npz", local / "midi.npz")
-            return api.AudioCache(cache.stem_dir, cache.mert_path, local / "midi.npz")
-        return api.AudioCache(local / "stems", local / "mert.npz", local / "midi.npz")
+        # Dynaria may upgrade old MIDI bundles in place. Isolate all MIDI writes.
+        bundle = local / "midi.npz"
+        if midi and not self.add_midi:
+            shutil.copyfile(self.shared.midi_path, bundle)
+        if self.hit:
+            self.work = api.AudioCache(self.shared.stem_dir, self.shared.mert_path, bundle)
+        else:
+            self.work = api.AudioCache(local / "stems", local / "mert_v2.npz", bundle)
+
+    def commit(self):
+        if self.hit and not self.add_midi:
+            return
+        if not self.hit and not valid_features(self.work):
+            raise ValueError("Invalid generated audio features.")
+        if self.add_midi and not valid_midi(self.work.midi_path):
+            raise ValueError("Invalid generated MIDI cache.")
+        # Stage on the destination volume so renames work across drive letters.
+        # A new song becomes visible in one rename. On repair only replace
+        # known generated files, never the user's folder or unrelated files.
+        root = self.folder.parent
+        root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".dynode-", dir=root) as tmp:
+            staging = Path(tmp) / "song"
+            staging.mkdir()
+            if not self.hit:
+                (staging / "stems").mkdir()
+                for stem in self.work.stems.values():
+                    shutil.copyfile(stem, staging / "stems" / stem.name)
+                shutil.copyfile(self.work.mert_path, staging / "mert_v2.npz")
+            if self.add_midi:
+                shutil.copyfile(self.work.midi_path, staging / "midi.npz")
+            if not self.hit and not self.folder.exists():
+                try:
+                    staging.rename(self.folder)
+                    return
+                except FileExistsError:
+                    pass  # Another worker published this song first.
+            if not self.hit and not valid_features(self.shared):
+                self.shared.stem_dir.mkdir(parents=True, exist_ok=True)
+                for dest in self.shared.stems.values():
+                    (staging / "stems" / dest.name).replace(dest)
+                (staging / "mert_v2.npz").replace(self.shared.mert_path)
+            if self.add_midi and not valid_midi(self.shared.midi_path):
+                (staging / "midi.npz").replace(self.shared.midi_path)
+
+
+def check_environment(engine):
+    from src import inference as api
+
+    torch = api.torch
+    gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+    engine.cache_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=engine.cache_root):
+        pass
+    weights = ("v11_unified_best.pt", "v11_unified_giga1415.pt", "v11_layout_best.pt",
+               "v11_hitsound_critic.pt")
+    missing = [name for name in weights if not (api.MODELS_DIR / name).is_file()]
+    status = "Missing: " + ", ".join(missing) if missing else "Weights: 4/4"
+    if engine.device == "cuda" and not torch.cuda.is_available():
+        gpu = "CUDA unavailable"
+    return f"Python {sys.version.split()[0]}  /  PyTorch {torch.__version__}  /  {gpu}\n{status}  /  Cache OK"
+
+
+class Engine:
+    def __init__(self, session, settings):
+        self.session = session
+        self.cache_root = Path(settings["cache"])
+        self.device = settings["device"]
+        self.route = self.models = None
 
     def generate(self, request, progress):
         model, options = generation_options(request["options"])
@@ -122,13 +221,14 @@ class Engine:
         progress(0.01, "Loading Dynaria")
         from src import inference as api
 
-        cache = self.cache_for(audio, api)
-        cache_hit = cache.ready
+        cache = SongCache(self, audio, api, options.get("enable_midi", False))
         route = (model, options.get("enable_critic", True))
         model_hit = route == self.route
         if not model_hit:
             progress(0.05, "Loading model")
-            self.models = api.load_models(14.5 if model == "giga" else 12, enable_critic=route[1])
+            device = None if self.device == "auto" else api.torch.device(self.device)
+            self.models = api.load_models(14.5 if model == "giga" else 12, device=device,
+                                          enable_critic=route[1])
             self.route = route
         notes = []
         for index, segment in enumerate(segments):
@@ -150,15 +250,24 @@ class Engine:
             def report(value, message):
                 progress(0.08 + 0.90 * (index + value) / len(segments), message)
 
-            result = api.generate_chart(audio, config, models=self.models, cache=cache, progress=report)
+            result = api.generate_chart(audio, config, models=self.models, cache=cache.work, progress=report)
             notes.extend(section_notes(result, start, end))
+        cache.commit()
         if not notes:
             raise ValueError("No notes generated in this range. Original notes kept.")
-        return dict(notes=notes, model=model, modelHit=model_hit, cacheHit=cache_hit)
+        return dict(notes=notes, model=model, modelHit=model_hit, cacheHit=cache.hit)
 
 
 def serve(session):
-    engine = Engine(session)
+    settings = json.loads((session / "settings.json").read_bytes())
+    engine = Engine(session, settings)
+    if settings["probe"]:
+        try:
+            message = check_environment(engine)
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"[:360]
+        publish(session, dict(message=message))
+        return
     source = session / "request.json"
     while True:
         if not source.is_file():
@@ -183,5 +292,9 @@ def serve(session):
 if __name__ == "__main__":
     # -I disables implicit import paths, including the editor's data directory.
     sys.path.insert(0, str(Path.cwd()))
+    if Path("tools").is_dir():
+        os.environ["PATH"] = str(Path.cwd() / "tools") + os.pathsep + os.environ.get("PATH", "")
+    if Path("hf_cache/hub/models--m-a-p--MERT-v1-95M").exists():
+        os.environ.setdefault("HF_HOME", str(Path.cwd() / "hf_cache"))
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     serve(Path(sys.argv[1]))

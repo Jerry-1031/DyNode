@@ -17,3 +17,16 @@ listFunction = function (_input) {
 	input = i18n_get_title();
 	room_restart();
 }
+
+// Keep the button aligned with the Language label and outside its click area.
+if(room == rStartPage && os_type == os_windows) {
+    var _button = instance_create_depth(x - 10 - scriElement.get_width(), y + max(52, scriHeight * 2 + 8),
+        depth, objUIButton, {content: "dynaria_cfg_title", scale: 1});
+    _button.eventFunc = function() {
+        dynaria_show_settings();
+    };
+    if(instance_exists(objManager) && objManager.dynariaMissing) {
+        objManager.dynariaMissing = false;
+        announcement_warning("dynaria_cfg_missing", 9000);
+    }
+}
