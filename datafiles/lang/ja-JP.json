@@ -235,6 +235,8 @@
         "mcp_already": "既に共有中です。.mcp status で確認してください。",
         "mcp_managed": "MCP から起動したウィンドウです。クライアント側で管理してください。",
         "dynaria_cfg_saved": "Dynaria 設定を保存しました。",
+        "dynaria_analysis": "Dynaria 音声解析中",
+        "dynaria_analyzed": "Dynaria 音声解析完了",
         "dynaria_wait": "Dynaria 生成中。編集をお待ちください。",
         "dynaria_done": "$0 ノーツを生成しました（$1 秒）。",
         "dynaria_cancelled": "生成をキャンセルしました。",

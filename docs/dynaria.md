@@ -95,6 +95,16 @@ Agent 通过 `dynode_list_sessions` 找到窗口，使用 `dynode_attach` 连接
 
 使用独立模式时，MCP 按需启动自己的窗口，无需输入 `.mcp start`。使用支持 Dynaria 的新版 DyNode 构建，启动配置中的 `DYNODE_EXECUTABLE` 应指向此版本。更新 MCP 后请重新连接客户端，让它重新获取工具列表。
 
+## 让 Agent 分析音乐
+
+使用同一版本的 DyNode 和 dynode-mcp。打开带音频的谱面后，可以让 Agent 先做一次只读分析。例如「看看第 17 到 24 小节，比较前后四小节的密度和配键，听听鼓和 Bass，检查工程 BPM，不要写谱」。
+
+- `dynode_get_context` 汇总工程、Timing、三面音符、侧板、NPS、同时押和跨界 Hold。这个工具不依赖 Dynaria。
+- `dynode_dynaria_environment` 检查环境，`dynode_dynaria_cache_info` 查看当前歌曲缓存。缺少特征时用 `dynode_dynaria_prepare_audio`，需要自动转录就加 `enable_midi: true`。
+- `dynode_dynaria_preview_stem` 可试听鼓、Bass、人声或其他乐器，每次最多 60 秒。`dynode_dynaria_get_midi` 按选段读取自动转录的音高、起止时间和振幅。自动转录只作参考。
+- `dynode_dynaria_estimate_timing` 默认估算全曲 BPM 和拍网格相位，缺少缓存会先准备音频。只估 BPM 可传 `bpmOnly: true`。结果会标记与当前工程首个 BPM 的差异及可能的倍速关系。网格相位不能确定首个强拍，变速谱面还需逐段检查。
+- 准备音频和估算 Timing 使用与生成相同的状态和取消工具。前两者只分析，不改谱。任务完成后可用 `dynode_dynaria_release` 主动释放驻留模型。
+
 ## 给集成开发者
 
 下列操作是编辑器本地桥接协议的 action。它们通过已有私有会话目录传输，外层 MCP 工具注册独立维护。原生控制台也使用同一套任务接口。
@@ -118,6 +128,7 @@ Agent 通过 `dynode_list_sessions` 找到窗口，使用 `dynode_attach` 连接
 ```
 
 - `dynaria_submit` 立即返回 `jobId` 和绝对毫秒边界。范围二选一，传 `from/to` 小节或 `fromMs/toMs` 毫秒。可选 `confirmTiming: true`。允许的模型选项见 [generation_options](../datafiles/dynaria_worker.py)，其他参数由当前工程提供。
+- `dynaria_analyze` 接收 `kind` 为 `prepare` 或 `timing` 的任务，结果在 `analysis` 中。短查询 `dynaria_query` 支持 `environment/cache/stem/midi`，通过同一工作进程异步答复并保留上一次任务结果。`context` 采集同一帧的工程与键头数据，统计由 MCP 服务完成。
 - `dynaria_status` 和 `dynaria_cancel` 接收 `{"jobId":"..."}`。每个编辑器只运行一个任务，并保留最后一次任务的状态。状态包括 `running`、`completed`、`cancelled` 和 `failed`。只有编辑器完成写入后才会返回 `completed`。可从 `edit` 获取新增、删除、受保护和跳过数量。
 - `replace_range` 直接接收相同的范围以及非空 `notes` 数组。音符使用 dynaria-dynode-v1 的 `face`、`type`、`pos`（中心）、`width`（完整宽度）、`time_ms` 和 `duration_ms`。普通键和滑键的持续时间填 0。用绝对时间在全曲定位，勿再次叠加偏移。
 

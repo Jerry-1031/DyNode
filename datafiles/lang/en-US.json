@@ -235,6 +235,8 @@
         "mcp_already": "Already sharing. Use .mcp status.",
         "mcp_managed": "MCP launched this window. Manage it from the client.",
         "dynaria_cfg_saved": "Dynaria settings saved.",
+        "dynaria_analysis": "Dynaria is analyzing audio",
+        "dynaria_analyzed": "Dynaria audio analysis complete",
         "dynaria_wait": "Dynaria is generating. Please pause editing.",
         "dynaria_done": "Generated $0 notes in $1 s.",
         "dynaria_cancelled": "Dynaria generation cancelled.",

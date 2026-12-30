@@ -199,6 +199,10 @@ function DynariaJobs() constructor {
     target = noone;
     request = undefined;
     notice = noone;
+    queryId = "";
+    previous = undefined;
+    lastCache = undefined;
+    cacheAudio = "";
 
     static stop = function() {
         DyCore_dynaria("stop", "");
@@ -210,10 +214,26 @@ function DynariaJobs() constructor {
         idleSince = current_time;
         job.status = _state;
         job.elapsedSeconds = (current_time - started) / 1000;
+        if(queryId != "") {
+            // Short reads reply directly and leave the last asynchronous job queryable.
+            if(_state == "cancelled") stop();
+            var _reply = queryId;
+            queryId = "";
+            var _result = _state == "completed" ? {ok: true, data: job.analysis}
+                : {ok: false, error: _reason == "" ? "Dynaria query cancelled." : _reason};
+            job = previous;
+            previous = undefined;
+            if(instance_exists(objManager) && objManager.mcpBridge.enabled)
+                objManager.mcpBridge.reply(_reply, _result);
+            return;
+        }
         if(instance_exists(notice)) announcement_clear(notice);
+        notice = noone;
         if(_state == "completed") {
             job.progress = 1;
-            job.message = i18n_get("dynaria_done", [job.edit.added, string_format(job.elapsedSeconds, 0, 2)]);
+            job.message = job.kind == "generate"
+                ? i18n_get("dynaria_done", [job.edit.added, string_format(job.elapsedSeconds, 0, 2)])
+                : i18n_get("dynaria_analyzed");
             announcement_play(job.message, 5000);
         } else {
             stop();
@@ -236,30 +256,50 @@ function DynariaJobs() constructor {
         return job;
     };
 
-    static submit = function(_args) {
+    /// @description Dispatch generation, analysis jobs and short cache reads to the same worker.
+    static submit = function(_args, _kind = "generate", _reply = "") {
         if(active) throw "Wait for the current Dynaria job or cancel it.";
-        if(!instance_exists(objMain) || !instance_exists(objEditor) || is_undefined(objMain.music))
-            throw "Open a chart with audio before generating.";
-        var _range = editor_note_range(_args);
-        if(_range.startMs >= objMain.musicLength || _range.endMs <= 0)
-            throw "The range does not intersect the audio.";
-        if(_range.endMs > objMain.musicLength + 0.001)
-            throw "The selection extends beyond the audio. Choose an earlier end.";
-        var _segments = dynaria_segments(_range, _args[$ "confirmTiming"] == true);
+        if(!instance_exists(objMain) || !instance_exists(objEditor))
+            throw "Open an editor first.";
+        if(_kind != "environment" && is_undefined(objMain.music)) throw "Attach audio first.";
+        var _range = undefined;
+        var _segments = [];
+        if(array_contains(["generate", "midi", "stem"], _kind)) {
+            _range = editor_note_range(_args);
+            if(_range.startMs >= objMain.musicLength || _range.endMs <= 0)
+                throw "The range does not intersect the audio.";
+            if(_kind == "generate") {
+                if(_range.endMs > objMain.musicLength + 0.001)
+                    throw "The selection extends beyond the audio. Choose an earlier end.";
+                _segments = dynaria_segments(_range, _args[$ "confirmTiming"] == true);
+            }
+        }
         var _options = _args[$ "options"] ?? {};
         if(!is_struct(_options)) throw "Expected Dynaria options.";
         target = objMain.id;
-        request = {jobId: random_id(16), audioPath: objMain.chartMusicFile,
+        request = {jobId: random_id(16), audioPath: objMain.chartMusicFile, kind: _kind,
+            range: _range, durationMs: objMain.musicLength,
             sides: dyc_chart_get_sidetype(), segments: _segments, options: _options};
+        if(_kind == "timing") {
+            var _points = dyc_get_timingpoints();
+            request.timingCount = array_length(_points);
+            if(request.timingCount > 0) {
+                var _point = _points[0];
+                request.firstTiming = {offsetMs: _point.time, bpm: _point.get_bpm(), meter: _point.meter};
+            }
+        }
         var _error = DyCore_dynaria("submit", json_stringify(request));
         if(_error != "") throw _error;
         active = true;
         warm = true;
         started = current_time;
         nextPoll = started;
-        job = {jobId: request.jobId, status: "running", progress: 0,
-            range: _range, message: i18n_get("dynaria_wait")};
-        notice = announcement_task(job.message, 600000, "dynaria");
+        queryId = _reply;
+        previous = queryId == "" ? undefined : job;
+        var _msg = i18n_get(_kind == "generate" ? "dynaria_wait" : "dynaria_analysis");
+        job = {jobId: request.jobId, kind: _kind, status: "running", progress: 0,
+            range: _range, message: _msg};
+        if(queryId == "") notice = announcement_task(_msg, 600000, "dynaria");
         return job;
     };
 
@@ -272,9 +312,9 @@ function DynariaJobs() constructor {
         nextPoll = current_time + 150;
         try {
             if(!instance_exists(target) || !instance_exists(objEditor) || !instance_exists(objMain)
-                || objMain.id != target || objMain.chartMusicFile != request.audioPath)
+                || objMain.id != target || (job.kind != "environment" && objMain.chartMusicFile != request.audioPath))
                 throw "Dynaria target chart or audio changed.";
-            if(current_time - started > 1800000) throw "Dynaria timed out.";
+            if(current_time - started > (queryId == "" ? 1800000 : 48000)) throw "Dynaria timed out.";
             var _raw = DyCore_dynaria("poll", "");
             if(_raw == "") return;
             if(string_ord_at(_raw, 1) != 123) throw _raw;
@@ -285,21 +325,36 @@ function DynariaJobs() constructor {
                     job.progress = _data.progress;
                     job.message = _data.message;
                     var _percent = string(round(job.progress * 100)) + "%";
-                    notice = announcement_task(i18n_get("dynaria_wait") + " " + _percent, 600000, "dynaria");
+                    if(queryId == "") notice = announcement_task(
+                        i18n_get(job.kind == "generate" ? "dynaria_wait" : "dynaria_analysis") + " " + _percent, 600000, "dynaria");
                 }
                 return;
             }
-            if(_data.status == "failed") throw _data.error;
+            if(_data.status == "failed") {
+                finish("failed", _data.error);
+                return;
+            }
             if(_data.status != "ready") throw "Unexpected Dynaria status.";
+            if(job.kind != "generate") {
+                job.analysis = _data.analysis;
+                if(job.kind == "cache" || job.kind == "prepare") {
+                    lastCache = job.analysis;
+                    cacheAudio = request.audioPath;
+                } else if(job.kind == "timing") lastCache = undefined;
+                finish("completed");
+                return;
+            }
             if(json_stringify(dyc_chart_get_sidetype()) != json_stringify(request.sides)
                 || json_stringify(dynaria_segments(job.range, true)) != json_stringify(request.segments))
                 throw "Timing or side settings changed during generation.";
+            lastCache = undefined;
             job.model = _data.model;
             job.modelHit = _data.modelHit;
             job.cacheHit = _data.cacheHit;
             job.edit = editor_replace_range(job.range, _data.notes);
             finish("completed");
         } catch(_e) {
+            if(queryId != "") stop();
             finish("failed", is_struct(_e) ? _e.message : string(_e));
         }
     };

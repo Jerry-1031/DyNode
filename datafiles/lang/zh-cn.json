@@ -235,6 +235,8 @@
         "mcp_already": "MCP 已开启。输入 .mcp status 查看。",
         "mcp_managed": "此窗口由 MCP 启动，请从客户端管理连接。",
         "dynaria_cfg_saved": "已保存 Dynaria 设置",
+        "dynaria_analysis": "Dynaria 正在分析音频",
+        "dynaria_analyzed": "Dynaria 音频分析完成",
         "dynaria_wait": "Dynaria 生成中，请暂时不要编辑",
         "dynaria_done": "生成完毕！\n生成 Note：$0 个\n用时：$1 s",
         "dynaria_cancelled": "已取消 Dynaria 生成",

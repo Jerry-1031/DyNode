@@ -127,9 +127,15 @@ function DyNodeMcpBridge(_directory) constructor {
             var _consoleJob = _message.action == "command" && _args.name == "dynaria";
             if(!managed && _consoleJob) throw "Use the typed Dynaria job actions in shared sessions.";
             if(objManager.dynariaJobs.active && !_consoleJob && !array_contains(
-                ["get", "list", "locate", "dynaria_status", "dynaria_cancel", "export"], _message.action))
+                ["get", "list", "locate", "context", "dynaria_status", "dynaria_cancel", "export"], _message.action))
                 throw "Wait for the current Dynaria job or cancel it.";
             switch(_message.action) {
+                case "dynaria_query":
+                    if(!array_contains(["cache", "environment", "midi", "stem"], _args.kind))
+                        throw "Unknown Dynaria query.";
+                    var _query = objManager.dynariaJobs.submit(_args, _args.kind, _id);
+                    if(!managed) submitted = _query.jobId;
+                    return;
                 case "create":
                 case "open":
                     if(global.isSaving) throw "Wait for the current save to finish.";
@@ -149,7 +155,8 @@ function DyNodeMcpBridge(_directory) constructor {
                     return;
                 default:
                     var _data = mcp_chart_action(_message.action, _args);
-                    if(!managed && _message.action == "dynaria_submit") submitted = _data.jobId;
+                    if(!managed && array_contains(["dynaria_submit", "dynaria_analyze"], _message.action))
+                        submitted = _data.jobId;
                     reply(_id, {ok: true, data: _data});
                     return;
             }
@@ -419,10 +426,53 @@ function mcp_run_command(_args) {
     return {command: _name, targetedNotes: array_length(_selected), noteCountDelta: mcp_count_notes() - _before, messages: _output};
 }
 
+/// @description Snapshot one chart on the editor thread for MCP statistics, without Python.
+function mcp_context(_args) {
+    var _chart = mcp_chart_summary();
+    var _hasRange = _args[$ "from"] != undefined || _args[$ "fromMs"] != undefined;
+    var _span = _hasRange ? editor_note_range(_args) : undefined;
+    var _padding = _args[$ "surroundingBars"] ?? 0;
+    var _first = array_length(_chart.timing) > 0 ? _chart.timing[0].offsetMs : 0;
+    var _left = min(0, _first);
+    var _right = max(0, _chart.audioDurationMs);
+    if(_hasRange) {
+        _left = min(_span.startMs, max(_left, time_add_bar_delta_dyn(_span.startMs, -_padding)));
+        _right = time_add_bar_delta_dyn(_span.endMs, _padding);
+        if(_chart.audioDurationMs > 0) _right = min(_right, _chart.audioDurationMs);
+        _right = max(_right, _span.endMs);
+    }
+    var _rows = [];
+    note_sort_all(true);
+    for(var _i = 0, _count = dyc_get_note_count(); _i < _count; _i++) {
+        var _n = dyc_get_note_at_index_direct(_i);
+        if(_n.noteType == NOTE_TYPE.SUB) continue;
+        var _tail = _n.time + _n.lastTime;
+        if(_hasRange) {
+            if(_n.time >= _right || (_n.time < _left && _tail <= _left)) continue;
+        } else {
+            _left = min(_left, _n.time);
+            _right = max(_right, _tail, _n.time + 1);
+        }
+        array_push(_rows, [_n.time, _tail, _n.side, _n.noteType]);
+    }
+    if(!_hasRange) _span = {startMs: _left, endMs: _right};
+    var _jobs = objManager.dynariaJobs;
+    return {chart: _chart, range: _span, outerStartMs: _left, outerEndMs: _right, rows: _rows,
+        dynaria: {active: _jobs.active, workerWarm: _jobs.warm,
+            lastCacheCheck: _jobs.cacheAudio == _chart.audioPath ? _jobs.lastCache : undefined}};
+}
+
 /// @description Dispatch a typed MCP chart operation.
 function mcp_chart_action(_action, _args) {
     switch(_action) {
         case "get": return mcp_chart_summary();
+        case "context": return mcp_context(_args);
+        case "dynaria_analyze":
+            if(!array_contains(["prepare", "timing"], _args.kind)) throw "Unknown Dynaria analysis.";
+            return objManager.dynariaJobs.submit(_args, _args.kind);
+        case "dynaria_release":
+            objManager.dynariaJobs.stop();
+            return {released: true};
         case "replace_range": return editor_replace_range(editor_note_range(_args), _args.notes);
         case "dynaria_submit": return objManager.dynariaJobs.submit(_args);
         case "dynaria_status": return objManager.dynariaJobs.check(_args.jobId);

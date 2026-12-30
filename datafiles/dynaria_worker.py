@@ -119,7 +119,8 @@ def valid_midi(path):
 
     try:
         with np.load(path, allow_pickle=False) as data:
-            return all(data[key].ndim == 2 for key in ("other", "bass", "vocals"))
+            return all(data[key].ndim == 2 and data[key].shape[1] == 4
+                       for key in ("other", "bass", "vocals"))
     except (OSError, ValueError, KeyError, EOFError, BadZipFile):
         return False
 
@@ -186,7 +187,7 @@ class SongCache:
                 (staging / "midi.npz").replace(self.shared.midi_path)
 
 
-def check_environment(engine):
+def environment_info(engine):
     from src import inference as api
 
     torch = api.torch
@@ -197,10 +198,90 @@ def check_environment(engine):
     weights = ("v11_unified_best.pt", "v11_unified_giga1415.pt", "v11_layout_best.pt",
                "v11_hitsound_critic.pt")
     missing = [name for name in weights if not (api.MODELS_DIR / name).is_file()]
-    status = "Missing: " + ", ".join(missing) if missing else "Weights: 4/4"
     if engine.device == "cuda" and not torch.cuda.is_available():
         gpu = "CUDA unavailable"
-    return f"Python {sys.version.split()[0]}  /  PyTorch {torch.__version__}  /  {gpu}\n{status}  /  Cache OK"
+    return dict(python=sys.version.split()[0], torch=str(torch.__version__), hardware=gpu,
+                device=engine.device, cudaAvailable=torch.cuda.is_available(),
+                missingWeights=missing, cacheWritable=True, modelLoaded=engine.models is not None)
+
+
+def check_environment(engine):
+    info = environment_info(engine)
+    missing = info["missingWeights"]
+    status = "Missing: " + ", ".join(missing) if missing else "Weights: 4/4"
+    return (f"Python {info['python']}  /  PyTorch {info['torch']}  /  {info['hardware']}\n"
+            f"{status}  /  Cache OK")
+
+
+def cache_info(cache, *, committed=False):
+    return dict(songKey=cache.folder.name, featuresReady=cache.hit or committed,
+                midiReady=valid_midi(cache.shared.midi_path),
+                stems=[key for key, path in cache.shared.stems.items() if path.is_file()])
+
+
+def midi_events(cache, request):
+    import numpy as np
+
+    if not valid_midi(cache.shared.midi_path):
+        raise ValueError("Run dynode_dynaria_prepare_audio with enable_midi=true first.")
+    opts = request["options"]
+    track = opts.get("track", "all")
+    start, end = request["range"]["startMs"], request["range"]["endMs"]
+    offset = int(number(opts.get("offset", 0), "offset", 0, 10000000))
+    limit = int(number(opts.get("limit", 50), "limit", 1, 200))
+    tracks = ("other", "bass", "vocals")
+    if track != "all" and track not in tracks:
+        raise ValueError("Invalid MIDI track.")
+    events = []
+    with np.load(cache.shared.midi_path, allow_pickle=False) as data:
+        for name in tracks:
+            if track not in ("all", name):
+                continue
+            for s, e, pitch, amp in data[name]:
+                head = float(s) * 1000
+                if start <= head < end:
+                    events.append(dict(track=name, startMs=head, endMs=float(e) * 1000,
+                                       pitch=float(pitch), amplitude=round(float(amp), 5)))
+    events.sort(key=lambda row: (row["startMs"], row["track"], row["pitch"]))
+    next_offset = offset + limit
+    return dict(range=request["range"], events=events[offset:next_offset], total=len(events),
+                nextOffset=next_offset if next_offset < len(events) else None)
+
+
+def estimate_timing(api, audio, request, cache):
+    bpm = float(api.estimate_accurate_bpm(str(audio)))
+    if not math.isfinite(bpm) or bpm <= 0:
+        raise ValueError("No usable BPM estimate.")
+    beat_ms = 60000 / bpm
+    project = request.get("firstTiming")
+    result = dict(bpm=bpm, beatMs=beat_ms, firstTiming=project, timingCount=request["timingCount"],
+                  scope="single global tempo", applied=False)
+    # Preserve the upstream estimate. Related tempos are hypotheses, not votes.
+    ratios = [(1, 2), (2, 3), (3, 4), (4, 3), (3, 2), (2, 1)]
+    result["relatedTempos"] = [dict(ratio=f"{n}/{d}", bpm=round(bpm * n / d, 3))
+                               for n, d in ratios]
+    if project and project["bpm"] > 0:
+        current = project["bpm"]
+        result["bpmDelta"] = round(bpm - current, 3)
+        result["tempoConflict"] = abs(bpm - current) / current > 0.005
+        if result["tempoConflict"]:
+            for alternative in result["relatedTempos"]:
+                if abs(alternative["bpm"] - current) / current <= 0.005:
+                    result["possibleProjectRatio"] = alternative["ratio"]
+                    break
+    if cache is not None:
+        phase = float(api.estimate_inference_offset_sec(cache.shared.stems, bpm)) * 1000
+        result.update(phaseMs=phase, firstGridBeatMs=phase % beat_ms,
+                      interpretation="Beat phase only. Verify the musical downbeat and measure before editing Timing.")
+        if project and 30 <= project["bpm"] <= 500:
+            anchor = project["offsetMs"]
+            period = 60000 / current
+            project_phase = phase if bpm == current else float(
+                api.estimate_inference_offset_sec(cache.shared.stems, current)) * 1000
+            nearest = project_phase + round((anchor - project_phase) / period) * period
+            result["projectGrid"] = dict(bpm=current, phaseMs=project_phase,
+                                         nearestToProjectMs=nearest, offsetDeltaMs=nearest - anchor)
+    return result
 
 
 class Engine:
@@ -209,6 +290,47 @@ class Engine:
         self.cache_root = Path(settings["cache"])
         self.device = settings["device"]
         self.route = self.models = None
+
+    def analyze(self, request, progress):
+        kind = request["kind"]
+        if kind == "environment":
+            return environment_info(self)
+        audio = Path(request["audioPath"])
+        if not audio.is_absolute() or not audio.is_file():
+            raise ValueError("Attach a readable local audio file.")
+        options = request["options"]
+        progress(0.01, "Loading Dynaria")
+        from src import inference as api
+
+        if kind == "timing":
+            if request["durationMs"] < 4000:
+                raise ValueError("BPM estimation requires at least four seconds of audio.")
+            if options.get("bpmOnly", False):
+                return estimate_timing(api, audio, request, None)
+        midi = kind == "prepare" and options.get("enable_midi", False)
+        cache = SongCache(self, audio, api, midi)
+        if kind == "cache":
+            return cache_info(cache)
+        if kind == "midi":
+            return midi_events(cache, request)
+        if kind == "stem":
+            name = options["stem"]
+            if name not in cache.shared.stems or not cache.hit:
+                raise ValueError("Run dynode_dynaria_prepare_audio before requesting a stem.")
+            return dict(stem=name, path=str(cache.shared.stems[name]), range=request["range"])
+        if kind not in ("prepare", "timing"):
+            raise ValueError("Unknown audio analysis operation.")
+        if not cache.hit:
+            device = None if self.device == "auto" else api.torch.device(self.device)
+            api.prepare_audio(audio, cache.work, device=device, progress=progress)
+        if cache.add_midi:
+            progress(0.72, "Extracting MIDI")
+            api.extract_song_midi_bundle(cache.work.stems, cache_npz_path=cache.work.midi_path)
+        cache.commit()
+        if kind == "timing":
+            progress(0.8, "Estimating tempo and beat phase")
+            return estimate_timing(api, audio, request, cache)
+        return dict(**cache_info(cache, committed=True), cacheHit=cache.hit, midiExtracted=cache.add_midi)
 
     def generate(self, request, progress):
         model, options = generation_options(request["options"])
@@ -282,7 +404,10 @@ def serve(session):
             def report(value, message):
                 publish(session, dict(jobId=job_id, status="running", progress=value, message=message))
 
-            result = engine.generate(request, report)
+            if request.get("kind", "generate") == "generate":
+                result = engine.generate(request, report)
+            else:
+                result = dict(analysis=engine.analyze(request, report))
             publish(session, dict(jobId=job_id, status="ready", **result))
         except Exception as exc:
             source.unlink(missing_ok=True)
