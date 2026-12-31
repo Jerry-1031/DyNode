@@ -181,6 +181,33 @@ def test_generation(editor, chart, bounds, cache=None):
         print("PASS: persistent custom cache reused after worker restart without rewriting files.")
 
 
+def test_extreme_timing(editor, audio):
+    """The same audio interval spans 2 or 12 bars. Folding must preserve its bounds."""
+    call = editor.call
+    for bpm, start, end in [(60, 6, 8), (360, 31, 43)]:
+        info = call("create", replaceCurrent=True, timing=dict(offset=125, bpm=bpm, meter=4),
+                    audioPath=str(audio), metadata=dict(title="BPM", artist="", charter="",
+                                                      difficulty=4, sideType=["PAD", "PAD"]))
+        env = call("dynaria_query", kind="environment")
+        if not env.get("supportsBpmFold"):
+            print("SKIP: old Dynaria API does not support folding.")
+            return
+        if bpm == 60:
+            job = call("dynaria_submit", **{"from": start, "to": end},
+                       options=dict(difficulty=14.5, auto_fold_extreme_bpm=True))
+        else:
+            lines = call("command", name="dynaria", values=[str(start), str(end), "14.5"])["messages"]
+            job = call("dynaria_status", jobId=lines[-1].split()[-1])
+        assert editor.wait(job)["status"] == "completed"
+        notes = editor.notes()
+        assert notes and all(20125 <= n["timeMs"] < 28125 and (n.get("endMs") or 0) <= 28125 for n in notes)
+        assert any(n["timeMs"] < 24125 for n in notes) and any(n["timeMs"] >= 24125 for n in notes)
+        assert call("get")["timing"] == info["timing"]
+        assert call("undo")["changed"] and not editor.notes()
+        print(f"PASS: {bpm} BPM folding, {len(notes)} notes, unchanged Timing and one-step undo.")
+    call("command", name="dynaria", values=["stop"])
+
+
 def test_timing(editor, audio):
     call = editor.call
     call("create", replaceCurrent=True, timing=dict(offset=0, bpm=180, meter=4), audioPath=str(audio),
@@ -233,6 +260,7 @@ if __name__ == "__main__":
                 test_generation(bridge, args.chart, dict(zip(("from", "to"), args.bars)), cache)
             if args.timing_audio:
                 test_timing(bridge, args.timing_audio.resolve())
+                test_extreme_timing(bridge, args.timing_audio.resolve())
         finally:
             bridge.process.terminate()
             bridge.process.wait(timeout=10)

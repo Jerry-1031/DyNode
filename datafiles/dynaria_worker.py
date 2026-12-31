@@ -50,7 +50,7 @@ def generation_options(options):
                     raise ValueError(f"{field} must be an integer.")
                 value = int(value)
             kwargs[field] = value
-    for field in ("enable_midi", "enable_critic", "enable_chain_relief", "crash_only"):
+    for field in ("enable_midi", "enable_critic", "enable_chain_relief", "crash_only", "auto_fold_extreme_bpm"):
         if field in options:
             if type(options[field]) is not bool:
                 raise ValueError(f"{field} must be boolean.")
@@ -187,6 +187,10 @@ class SongCache:
                 (staging / "midi.npz").replace(self.shared.midi_path)
 
 
+def supports_bpm_fold(api):
+    return hasattr(api.GenerationConfig, "auto_fold_extreme_bpm")
+
+
 def environment_info(engine):
     from src import inference as api
 
@@ -200,7 +204,12 @@ def environment_info(engine):
     missing = [name for name in weights if not (api.MODELS_DIR / name).is_file()]
     if engine.device == "cuda" and not torch.cuda.is_available():
         gpu = "CUDA unavailable"
-    return dict(python=sys.version.split()[0], torch=str(torch.__version__), hardware=gpu,
+    try:
+        version = (Path(api.__file__).resolve().parents[1] / "VERSION.txt").read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeError):
+        version = ""
+    return dict(dynariaVersion=version or None, supportsBpmFold=supports_bpm_fold(api),
+                python=sys.version.split()[0], torch=str(torch.__version__), hardware=gpu,
                 device=engine.device, cudaAvailable=torch.cuda.is_available(),
                 missingWeights=missing, cacheWritable=True, modelLoaded=engine.models is not None)
 
@@ -209,7 +218,8 @@ def check_environment(engine):
     info = environment_info(engine)
     missing = info["missingWeights"]
     status = "Missing: " + ", ".join(missing) if missing else "Weights: 4/4"
-    return (f"Python {info['python']}  /  PyTorch {info['torch']}  /  {info['hardware']}\n"
+    prefix = f"Dynaria {info['dynariaVersion']}  /  " if info["dynariaVersion"] else ""
+    return (f"{prefix}Python {info['python']}  /  PyTorch {info['torch']}  /  {info['hardware']}\n"
             f"{status}  /  Cache OK")
 
 
@@ -343,6 +353,11 @@ class Engine:
         progress(0.01, "Loading Dynaria")
         from src import inference as api
 
+        # The shared API owns BPM folding and restores the original bar coordinates.
+        # Omit this keyword on earlier API builds, which have no folding layer.
+        if "auto_fold_extreme_bpm" in options and not supports_bpm_fold(api):
+            if options.pop("auto_fold_extreme_bpm"):
+                raise ValueError("BPM folding requires Dynaria v1.2.1 or later.")
         cache = SongCache(self, audio, api, options.get("enable_midi", False))
         route = (model, options.get("enable_critic", True))
         model_hit = route == self.route

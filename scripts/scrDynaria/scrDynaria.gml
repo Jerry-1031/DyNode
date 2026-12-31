@@ -378,6 +378,7 @@ function dynaria_fields() {
         density: [0,60], side_density: [0,4], max_chord: [1,3,"int"], max_fingers: [1,10,"int"],
         temperature: [0.01,5], chord_bias: [-1,1], triple_bias: [-1,1],
         hold_boost: [0,5], chain_scale: [0,5], cfg_scale: [0,10], threshold: [0,1],
+        auto_fold_extreme_bpm: ["true","false"],
         enable_critic: ["true","false"], enable_chain_relief: ["true","false"],
         crash_only: ["true","false"], style: ["AUTO","DEFAULT","ARCH_BASS_MIXER"], pattern: ["DEFAULT"]
     };
@@ -401,6 +402,7 @@ function dynaria_field_detail(_key) {
         temperature: "Sampling temperature", chord_bias: "Double bias", triple_bias: "Triple bias",
         hold_boost: "HOLD preference", chain_scale: "CHAIN preference", cfg_scale: "Guidance strength",
         threshold: "Front onset threshold (0 = auto)", enable_critic: "Critic correction",
+        auto_fold_extreme_bpm: "Fold BPM outside 70..280 during inference (Dynaria 1.2.1+, default true)",
         enable_chain_relief: "Reduce CHAIN load", crash_only: "Use crash cymbals only for sides",
         style: "Style label", pattern: "Pattern label"
     };
