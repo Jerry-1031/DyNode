@@ -1,8 +1,11 @@
 global.frameCurrentTime = get_timer();
 
 // Input Update
-if(global.__InputManager != undefined)
+if(global.__InputManager != undefined) {
 	global.__InputManager.step();
+	if(instance_exists(objConsole) && (global.__InputManager.mouseWheels[0] || global.__InputManager.mouseWheels[1]))
+		objConsole.console_wheel(mouse_y);
+}
 
 // GUI Update
 if(global.__GUIManager != undefined) {

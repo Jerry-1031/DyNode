@@ -68,8 +68,6 @@ function CommandSignature(fullCommand, aliases = []) constructor {
     }
 
     static match_variant = function(argCount) {
-        /// @type {Struct.CommandVariant|Real} The best matching variant found.
-        var maximumVariant = -1;
         for(var i=0, l=array_length(variants); i<l; i++) {
             var variant = variants[i];
 
@@ -82,14 +80,8 @@ function CommandSignature(fullCommand, aliases = []) constructor {
                 (argCount > variant.requiredArgs && argCount == variant.requiredArgs + variant.optionalArgs)) {
                 return variant;
             }
-
-            if(variant.requiredArgs + variant.optionalArgs <= argCount) {
-                if(maximumVariant == -1 || maximumVariant.requiredArgs + maximumVariant.optionalArgs < variant.requiredArgs + variant.optionalArgs) {
-                    maximumVariant = variant;
-                }
-            }
         }
-        return maximumVariant == -1 ? undefined : maximumVariant;
+        return undefined;
     }
 
     static clear_variants = function() {
@@ -116,7 +108,7 @@ function Console() constructor {
     /// @type {Array<Struct.CommandSignature>} Registered commands.
     commands = [];
 
-    /// @type {Array<String>} Console output messages.
+    /// @type {Array<Struct>} Plain text and severity. Only the renderer adds formatting.
     messages = [];
     maxMessages = 1000;
 
@@ -344,7 +336,6 @@ function Console() constructor {
     /// @description Runs a command line.
     /// @param {String} commandLine The full command line to run.
     static run_command_line = function(commandLine) {
-        errorWord = "";
         commandError = false;
         try {
             var tokens = command_line_split(commandLine);
@@ -357,6 +348,7 @@ function Console() constructor {
                 cmd = string_copy(cmd, 2, string_length(cmd) - 1);
             }
 
+            cmd = string_lower(cmd);
             var cmdSig = find_command(cmd);
             if(cmdSig == undefined) {
                 var found = false;
@@ -375,27 +367,28 @@ function Console() constructor {
                 }
                 
                 if(!found) {
-                    errorWord = cmd;
                     echo_warning("Command '" + cmd + "' not found.");
                     return -1;
                 }
             }
 
             var actualArgsCount = max(0, array_length(tokens) - 1);
-            var cmdVariant = cmdSig.match_variant(actualArgsCount);
+            // Only free text and expressions can consume unquoted spaces.
+            var _freeText = cmdSig.command == "echo" || cmdSig.command == "expr";
+            var cmdVariant = cmdSig.match_variant(_freeText ? min(1, actualArgsCount) : actualArgsCount);
             if(cmdVariant == undefined) {
-                echo_warning("No matching variant found for command '" + cmd + "' with " + string(actualArgsCount) + " arguments.");
+                echo_warning("Invalid arguments. Use .help " + cmdSig.command + ".");
                 return -1;
             }
 
             // For variadic variants, accept all provided args (no forced merging).
-            // For non-variadic variants, keep the feature: merge exceeding args into the last one.
+            // Only the free-text cases above can have more tokens than their matched signature.
             var argCountExpected = cmdVariant.optionalArgs < 0
                 ? actualArgsCount
                 : (cmdVariant.requiredArgs + cmdVariant.optionalArgs);
 
             var args = command_line_tokenize_from_tokens(tokens, argCountExpected);
-            var result = cmdSig.execute(args, cmdVariant);
+            cmdSig.execute(args, cmdVariant);
 
             return commandError ? -1 : 0;
         }
@@ -406,17 +399,17 @@ function Console() constructor {
         }
     }
 
-    static echo = function(message) {
+    static echo = function(message, _level = "info") {
         var newMessages = string_split(string(message), "\n");
         for(var i = 0; i < array_length(newMessages); i++) {
             var line = newMessages[i];
             // Split long lines.
             while(string_length(line) > CONSOLE_MAX_LINE_LENGTH) {
                 var part = string_copy(line, 1, CONSOLE_MAX_LINE_LENGTH);
-                array_push(messages, part);
+                array_push(messages, {text: part, level: _level});
                 line = string_copy(line, CONSOLE_MAX_LINE_LENGTH + 1, string_length(line) - CONSOLE_MAX_LINE_LENGTH);
             }
-            array_push(messages, line);
+            array_push(messages, {text: line, level: _level});
         }
 
         show_debug_message("[Console] " + string(message));
@@ -428,16 +421,16 @@ function Console() constructor {
 
     static echo_error = function(message) {
         commandError = true;
-        echo("[c_red]" + string(message));
+        echo(message, "error");
     }
 
     static echo_warning = function(message) {
         commandError = true;
-        echo("[c_yellow]" + string(message));
+        echo(message, "warning");
     }
 
     static get_messages = function() {
-        return messages;
+        return array_map(messages, function(_entry, _index) { return _entry.text; });
     }
 
     static get_last_messages = function(offset, count) {
@@ -485,15 +478,23 @@ function console_echo_error(message) {
 function console_echo_warning(message) {
     global.console.echo_warning(message);
 }
+/// @description Escape plain text once at the console's Scribble boundary.
+function console_literal(_text) {
+    return string_replace_all(_text, "[", "[[");
+}
+
 /// @description Keep aliases and newly registered commands discoverable in both prompts and help.
 function console_names(_aliases) {
     var _names = [];
+    var _short = [];
     for(var _i = 0; _i < array_length(global.console.commands); _i++) {
         var _sig = global.console.commands[_i];
         array_push(_names, _sig.command);
-        if(_aliases) _names = array_concat(_names, _sig.aliases);
+        if(_aliases) _short = array_concat(_short, _sig.aliases);
     }
-    return _names;
+    array_sort(_names, true);
+    array_sort(_short, true);
+    return array_concat(_names, _short);
 }
 
 /// @description Parse exactly the same single-argument shorthand in the prompt and executor.
@@ -503,7 +504,8 @@ function console_short_match(_word) {
 
 /// @description Suggest remaining curve argument groups in either order.
 function console_curve_choices(_tokens, _out) {
-    var _types = ["tap","slide","hold","chain","normal","note"];
+    var _types = ["tap","slide","hold"];
+    if(_out.prefix != "") array_push(_types, "chain","normal","note");
     var _divisions = ["4","8","12","16"];
     var _intervals = ["-2","-3","-4"];
     for(var _i = 1; _i < array_length(_tokens) - 1; _i++) {
@@ -514,19 +516,52 @@ function console_curve_choices(_tokens, _out) {
             else if(real(_arg) < 0) _intervals = [];
         }
     }
-    _out.hint = "note type / +division / -interval   any order";
+    if(array_length(_types)) _out.hint = "(tap|slide|hold)  ";
+    if(array_length(_divisions)) _out.hint += "<division>  ";
+    if(array_length(_intervals)) _out.hint += "-<interval>";
+    if(_out.hint != "") _out.hint = "Optional, any order: " + _out.hint;
     return array_concat(_types, _divisions, _intervals);
 }
 
 /// @description Complete just the trailing identifier. Do not evaluate the expression as it is typed.
-function console_expr_choices(_out) {
+function console_expr_choices(_tokens, _out) {
     var _word = _out.prefix;
     var _start = string_length(_word);
     while(_start > 0 && string_pos(string_char_at(_word, _start), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") > 0)
         _start--;
     _out.prefix = string_delete(_word, 1, _start);
     _out.spaced = false;
-    _out.hint = "expr   e.g. wid=wid*2";
+    _out.hint = "<expression>   e.g. wid=wid*2";
+    static _signatures = ["pow(x, y)", "sin(x)", "cos(x)", "step(edge, x)", "clamp(x, min, max)",
+        "exp(x)", "floor(x)", "ceil(x)", "round(x)", "rand(max)", "randr(min, max)", "irand(max)",
+        "irandr(min, max)", "btt(bar)", "ttb(time)", "tabd(time, deltaBars)"];
+    _out.details = {};
+    for(var _i = 0; _i < array_length(_signatures); _i++) {
+        var _sig = _signatures[_i];
+        var _func = string_copy(_sig, 1, string_pos("(", _sig));
+        _out.details[$ _func] = _sig;
+    }
+    // Skip balanced calls and grouping parentheses. Keep the nearest enclosing function.
+    var _expr = string_join_ext(" ", _tokens, 1, array_length(_tokens) - 1);
+    var _depth = 0;
+    for(var _i = string_length(_expr); _i > 0; _i--) {
+        var _ch = string_char_at(_expr, _i);
+        if(_ch == ")") _depth++;
+        if(_ch != "(") continue;
+        if(_depth > 0) { _depth--; continue; }
+        var _end = _i - 1;
+        while(_end > 0 && string_ord_at(_expr, _end) <= 32) _end--;
+        var _begin = _end;
+        while(_begin > 0 && string_pos(string_char_at(_expr, _begin), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") > 0)
+            _begin--;
+        if(_begin == _end) continue;
+        var _name = string_copy(_expr, _begin + 1, _end - _begin);
+        var _signature = _out.details[$ _name + "("];
+        if(!is_undefined(_signature)) {
+            _out.hint = _signature;
+            break;
+        }
+    }
     return ["wid","pos","time","side","bar","abar","len","htime","etime","index","bpm","meter","tptime","pi",
         "pow(","sin(","cos(","step(","clamp(","exp(","floor(","ceil(","round(","rand(","randr(","irand(","irandr(",
         "btt(","ttb(","tabd("];
@@ -540,7 +575,7 @@ function console_arguments(_cmd, _tokens, _out) {
         case "mcp":
             _out.details = {status: "Show sharing status and session ID", start: "Allow one client to read and edit this chart", stop: "Revoke access to this chart"};
             return _at == 1 ? ["status","start","stop"] : [];
-        case "expr": return console_expr_choices(_out);
+        case "expr": return console_expr_choices(_tokens, _out);
         case "linear": case "cosine": case "cubic": case "catrom":
             return console_curve_choices(_tokens, _out);
         case "side":
@@ -548,14 +583,16 @@ function console_arguments(_cmd, _tokens, _out) {
                 _out.hint = "Keep visual width?";
                 return ["true","false","1","0"];
             }
-            _out.hint = "0 front / 1 left / 2 right";
+            if(_at != 1) return [];
+            _out.hint = "(0|1|2)   front, left, right";
             return _at == 1 ? ["0","1","2"] : [];
         case "echo": _out.hint = "<text>"; return [];
     }
     if(_at != 1) return [];
     switch(_cmd.command) {
         case "snap":
-            _out.hint = "pre | post | nearest";
+            _out.hint = "[pre|post|nearest]";
+            if(_out.prefix == "") return ["pre","post","nearest"];
             return ["pre","post","nearest","prev","previous","next","after","near","around"];
         case "help": return console_names(_out.prefix != "");
         case "width": _out.hint = "<width> > 0"; return ["1","1.5","2","0.5"];
@@ -573,7 +610,7 @@ function console_arguments(_cmd, _tokens, _out) {
 
 /// @description Compute candidates on edits. An unfinished quote or escape is normal while typing.
 function console_suggest(_line) {
-    var _out = {items: [], prefix: "", hint: "", details: undefined, spaced: true};
+    var _out = {items: [], prefix: "", hint: "", banner: "", details: undefined, spaced: true, commandName: false};
     if(_line == "") return _out;
     var _tokens;
     try {
@@ -589,6 +626,7 @@ function console_suggest(_line) {
     var _word = _tokens[_at];
     if(_word != "" && !string_ends_with(_line, _word)) return _out;
     _out.prefix = _word;
+    _tokens[0] = string_lower(_tokens[0]);
     var _cmd = global.console.find_command(_tokens[0]);
     var _choices;
     if(is_undefined(_cmd)) {
@@ -603,22 +641,28 @@ function console_suggest(_line) {
         }
     }
     if(_at == 0) {
+        _out.commandName = true;
         _choices = console_names(_word != "");
-        if(!is_undefined(_cmd)) {
-            var _index = array_get_index(_choices, _word);
-            if(_index > 0) {
-                array_delete(_choices, _index, 1);
-                array_insert(_choices, 0, _word);
-            }
-            if(array_length(_cmd.variants)) _out.hint = _cmd.variants[0].description;
+        if(_word == "") {
+            _out.items = _choices;
+            return _out;
+        }
+        _out.details = {};
+        for(var _i = 0; _i < array_length(global.console.commands); _i++) {
+            var _sig = global.console.commands[_i];
+            if(!array_length(_sig.variants)) continue;
+            _out.details[$ _sig.command] = _sig.variants[0].description;
+            for(var _j = 0; _j < array_length(_sig.aliases); _j++)
+                _out.details[$ _sig.aliases[_j]] = "." + _sig.command + "   " + _sig.variants[0].description;
         }
     } else {
         if(is_undefined(_cmd)) return _out;
         _choices = console_arguments(_cmd, _tokens, _out);
     }
+    var _prefix = string_lower(_out.prefix);
     for(var _i = 0; _i < array_length(_choices); _i++) {
         var _item = _choices[_i];
-        if(_out.prefix == "" || string_starts_with(_item, _out.prefix)) array_push(_out.items, _item);
+        if(_prefix == "" || string_starts_with(string_lower(_item), _prefix)) array_push(_out.items, _item);
     }
     return _out;
 }
@@ -627,55 +671,107 @@ function console_suggest(_line) {
 function dynaria_suggest(_tokens, _out) {
     var _at = array_length(_tokens) - 1;
     var _mode = string_lower(_tokens[1]);
+    var _span = _mode == "span" || _mode == "sel";
+    var _warning = "ALL faces replaced, including unselected notes.";
+    _out.details = {};
     if(_at == 1) {
-        _out.hint = "<start bar> <end bar> (<difficulty>|@<preset>)";
-        return ["ms","sel","repeat","history","preset","status","cancel","stop","help"];
+        _out.hint = "<from> <to> (<difficulty>|@<name>|difficulty=<value>) [<options>]";
+        _out.details = {span: _warning, sel: _warning, history: "List successful generations or inspect #<id>",
+            preset: "Manage saved settings", status: "Show the current or last job",
+            cancel: "Discard this job and keep the worker", stop: "Cancel and unload the worker",
+            help: "Show usage [advanced|preset]"};
+        _out.details[$ "repeat"] = "Reuse range and settings from the last run or #<id>. Override with difficulty=<value>.";
+        if(_mode != "") _out.details.ms = "ms <fromMs> <toMs>   End excluded";
+        var _modes = ["ms","span","repeat","history","preset","status","cancel","stop","help"];
+        if(string_starts_with(_mode, "se")) array_push(_modes, "sel");
+        return _modes;
     }
     var _ids = [];
     if(_mode == "history" || _mode == "repeat") {
-        if(instance_exists(objMain) && _at == 2) {
-            var _records = dynaria_history();
-            _out.details = {};
+        var _records = instance_exists(objMain) ? dynaria_history() : [];
+        if(!array_length(_records)) {
+            _out.hint = "No successful generations in this chart.";
+            return [];
+        }
+        if(_at == 2) {
             for(var _i = array_length(_records) - 1; _i >= 0; _i--) {
                 var _entry = _records[_i];
                 array_push(_ids, _entry.tag);
                 _out.details[$ _entry.tag] = dynaria_history_line(_entry);
             }
         }
-        if(_mode == "history") return _ids;
+        if(_mode == "history") {
+            if(_at == 2) _out.hint = "[#<id>]";
+            return _ids;
+        }
+        var _numbered = string_starts_with(_tokens[2], "#");
+        for(var _i = _numbered ? 3 : 2; _i <= _at; _i++) {
+            var _hint = dynaria_repeat_hint(_tokens[_i], _i == 2);
+            if(_hint != "") {
+                _out.hint = _hint;
+                return [];
+            }
+        }
     }
-    var _names = variable_struct_get_names(global.dynariaPresets);
+    var _names = _mode == "repeat" ? [] : variable_struct_get_names(global.dynariaPresets);
     array_sort(_names, true);
     switch(_mode) {
         case "status": case "cancel": case "stop": return [];
         case "help": return _at == 2 ? ["advanced", "preset"] : [];
         case "preset":
-            if(_at == 2) return ["save","list","show","delete"];
-            if(_at != 3 || _tokens[2] == "list") return [];
-            if(_tokens[2] == "save") {
-                _out.hint = "<name>  Save last settings (overwrites an existing name)";
+            if(_at == 2) {
+                _out.details = {save: "Save or overwrite with last settings", list: "List saved presets",
+                    show: "Inspect saved settings", delete: "Remove a saved preset"};
+                return ["save","list","show","delete"];
+            }
+            var _action = string_lower(_tokens[2]);
+            if(_at != 3 || _action == "list") return [];
+            if(_action == "save") {
+                _out.hint = "(<name>|@<name>)   Save last settings (overwrites an existing name)";
                 return [];
             }
+            if(!array_contains(["show","delete"], _action)) {
+                _out.hint = "Expected (list|save|show|delete)";
+                return [];
+            }
+            if(!array_length(_names)) _out.hint = "No Dynaria presets.";
+            if(string_starts_with(_tokens[3], "@"))
+                for(var _i = 0; _i < array_length(_names); _i++) _names[_i] = "@" + _names[_i];
             return _names;
     }
-    var _reuse = _mode == "sel" || _mode == "repeat";
-    var _slot = _reuse ? 2 : (_mode == "ms" ? 4 : 3);
+    var _implicitRange = _span || _mode == "repeat";
+    if(_span) _out.banner = _warning;
+    var _slot = _implicitRange ? 2 : (_mode == "ms" ? 4 : 3);
+    if(!_implicitRange) {
+        if(_at > _slot - 2 && !regex_is_real(_tokens[_slot - 2])) {
+            _out.hint = _mode == "ms" ? "Expected <fromMs>" : "Expected <from> in bars or a Dynaria subcommand";
+            return [];
+        }
+        if(_at >= _slot && !regex_is_real(_tokens[_slot - 1])) {
+            _out.hint = _mode == "ms" ? "Expected <toMs>" : "Expected <to> in bars";
+            return [];
+        }
+    }
     if(_mode == "repeat" && _at > 2 && string_starts_with(_tokens[2], "#")) _slot++;
     if(_at < _slot) {
-        _out.hint = _at == _slot - 2 ? "<start ms>" : (_mode == "ms" ? "<end ms, excluded>" : "<end bar, excluded>");
+        _out.hint = _at == _slot - 2 ? "<fromMs>" : (_mode == "ms" ? "<toMs>   End excluded" : "<to>   End bar excluded");
         return [];
     }
     var _choices = _ids;
+    var _word = string_lower(_tokens[_at]);
+    var _required = _mode != "repeat";
     if(_at == _slot) {
-        _out.hint = "(<difficulty>|@<preset>)  1..20";
-        if(_reuse) _out.hint += (_mode == "sel" ? "  all faces in selection" : "  last range") + ", omit to reuse settings";
+        _out.hint = _required ? "(<difficulty>|@<name>|difficulty=<value>)   1..20" : "[<options>]   Override recorded settings";
         for(var _i = 0; _i < array_length(_names); _i++) array_push(_choices, "@" + _names[_i]);
-        if(!_reuse && string_pos("=", _tokens[_at]) == 0) {
-            array_push(_choices, "difficulty=");
+        if(_required && !string_starts_with(_word, "difficulty=")) {
+            if(_word != "" && string_starts_with("difficulty=", _word)) array_push(_choices, "difficulty=");
             return _choices;
         }
+    } else if(_required && !regex_is_real(_tokens[_slot]) && !string_starts_with(_tokens[_slot], "@")
+        && !string_starts_with(string_lower(_tokens[_slot]), "difficulty=")) {
+        _out.hint = "Expected (<difficulty>|@<name>|difficulty=<value>) before other options";
+        return [];
     }
-    var _word = _tokens[_at];
     var _eq = string_pos("=", _word);
     var _fields = dynaria_fields();
     if(_eq > 0) {
@@ -685,12 +781,17 @@ function dynaria_suggest(_tokens, _out) {
             _out.hint = "Unknown option. Try .dynaria help advanced";
             return [];
         }
-        _out.hint = _key + "=" + dynaria_field_hint(_key);
+        _out.hint = dynaria_field_detail(_key);
         if(is_string(_spec[0])) {
             for(var _i = 0; _i < array_length(_spec); _i++) array_push(_choices, _key + "=" + _spec[_i]);
         }
         return _choices;
     }
+    _out.details.auto = "Choose GIGA at difficulty 13.5 or higher, otherwise base";
+    _out.details.base = "Use the general model";
+    _out.details.giga = "Use the GIGA model";
+    _out.details.midi = "Extract or reuse MIDI features from this audio";
+    _out.details.confirm = "Accept irregular Timing for this generation only";
     var _used = {};
     for(var _i = _slot; _i < _at; _i++) {
         var _part = string_lower(_tokens[_i]);
@@ -707,7 +808,10 @@ function dynaria_suggest(_tokens, _out) {
     array_sort(_keys, true);
     for(var _i = 0; _i < array_length(_keys); _i++) {
         var _key = _keys[_i];
-        if(is_undefined(_used[$ _key])) array_push(_choices, _key + "=");
+        if(is_undefined(_used[$ _key])) {
+            array_push(_choices, _key + "=");
+            _out.details[$ _key + "="] = dynaria_field_detail(_key);
+        }
     }
     return _choices;
 }

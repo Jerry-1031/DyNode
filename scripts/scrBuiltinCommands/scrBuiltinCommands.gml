@@ -34,12 +34,12 @@ function CommandWidth():CommandSignature("width", ["w", "wid"]) constructor {
         
         var setWidth = real(args[0]);
         if(setWidth <= 0) {
-            console_echo("Width must be a positive real number.");
+            console_echo_warning("Width must be a positive real number.");
             return;
         }
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 
@@ -65,7 +65,7 @@ function CommandPosition():CommandSignature("position", ["pos", "p"]) constructo
         var setPosition = real(args[0]);
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 
@@ -91,7 +91,7 @@ function CommandTime():CommandSignature("time", ["t"]) constructor {
         var setTime = real(args[0]);
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 
@@ -109,7 +109,7 @@ function CommandTime():CommandSignature("time", ["t"]) constructor {
 
 function CommandSide():CommandSignature("side", ["s"]) constructor {
     add_variant(1, 0, "Sets the side of selected notes to the specified value.");
-    add_variant(2, 0, "Sets the side of selected notes to the specified value. Overwriting the visual consitent mode with the specified boolean.");
+    add_variant(2, 0, "Move to a face and choose whether to preserve visual width.");
 
     static execute = function(args, matchedVariant) {
         command_check_in_editor();
@@ -123,7 +123,7 @@ function CommandSide():CommandSignature("side", ["s"]) constructor {
         setSide = (setSide % 3 + 3) % 3;
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 
@@ -162,18 +162,31 @@ function CommandHelp():CommandSignature("help", ["h", "?"]) constructor {
         };
 
         var build_usage = function(cmdName, variant) {
-            var usage = string(cmdName);
+            var usage = "." + string(cmdName);
+            switch(cmdName) {
+                case "help": return usage + (variant.requiredArgs ? " <command>" : "");
+                case "echo": return usage + (variant.requiredArgs ? " <text>" : "");
+                case "linear": case "cosine": case "cubic": case "catrom":
+                    return usage + " [tap|slide|hold] [<division>] [-<interval>]";
+                case "duplicate": return usage + " [<count>]";
+                case "dynaria": return usage + " [<args...>]";
+                case "mcp": return usage + " [start|status|stop]";
+                case "snap": if(variant.requiredArgs) return usage + " (pre|post|nearest)"; break;
+                case "side": return usage + " <side>" + (variant.requiredArgs == 2 ? " (true|false|1|0)" : "");
+                case "expr": return usage + " <expression>";
+                case "width": case "position": case "time": return usage + " <" + cmdName + ">";
+            }
 
             for(var i = 0; i < variant.requiredArgs; i++) {
                 usage += " <arg" + string(i + 1) + ">";
             }
 
             if(variant.optionalArgs < 0) {
-                usage += " <args...>";
+                usage += " [<args...>]";
             }
             else {
                 for(var i = 0; i < variant.optionalArgs; i++) {
-                    usage += " [arg" + string(variant.requiredArgs + i + 1) + "]";
+                    usage += " [<arg" + string(variant.requiredArgs + i + 1) + ">]";
                 }
             }
 
@@ -221,11 +234,11 @@ function CommandHelp():CommandSignature("help", ["h", "?"]) constructor {
                 }
             }
 
-            console_echo("Tip: help <command> for details.");
+            console_echo("Tip: .help <command> for details.");
             return;
         }
 
-        var target = args[0];
+        var target = string_lower(args[0]);
         var targetSig = global.console.find_command(target);
         if(targetSig == undefined) {
             console_echo_warning("Command '" + string(target) + "' not found.");
@@ -340,10 +353,10 @@ function CommandRandomize():CommandSignature("randomize", ["rand"]) constructor 
 //
 // Usage:
 //   .snap
-//   .snap <pre|post|nearest>
+//   .snap (pre|post|nearest)
 function CommandSnap():CommandSignature("snap", []) constructor {
-    add_variant(0, 0, "Snaps all selected notes to the timing grid (default mode: pre).");
-    add_variant(1, 0, "Snaps all selected notes to the timing grid. Mode: pre|post|nearest.");
+    add_variant(0, 0, "Snap selected notes or the whole chart if none selected (default: pre).");
+    add_variant(1, 0, "Snap selected notes or the whole chart if none selected.");
 
     static execute = function(args, matchedVariant) {
         command_check_in_editor();
@@ -372,7 +385,7 @@ function CommandSnap():CommandSignature("snap", []) constructor {
                     break;
 
                 default:
-                    console_echo_warning("Invalid mode. Expected: pre | post | nearest.");
+                    console_echo_warning("Invalid mode. Expected: (pre|post|nearest).");
                     return;
             }
         }
@@ -380,6 +393,10 @@ function CommandSnap():CommandSignature("snap", []) constructor {
         /// @type {Array<Struct.sNoteProp>} The note properties to process.
         var noteProps = command_get_target_notes();
 
+        if(!array_length(noteProps)) {
+            console_echo_warning("No notes to snap.");
+            return;
+        }
         var processedCount = 0;
         var skippedSubCount = 0;
 
@@ -406,9 +423,11 @@ function CommandSnap():CommandSignature("snap", []) constructor {
             }
         }
 
-        if(processedCount > 0) {
-            note_sort_request();
+        if(!processedCount) {
+            console_echo_warning("Select the hold head instead of its tail.");
+            return;
         }
+        note_sort_request();
 
         var modeName = "pre";
         if(snapMode == SNAP_MODE.SNAP_POST) modeName = "post";
@@ -416,7 +435,7 @@ function CommandSnap():CommandSignature("snap", []) constructor {
 
         console_echo($"Snapped {string(processedCount)} selected notes to grid ({modeName}).");
         if(skippedSubCount > 0) {
-            console_echo_warning($"Skipped {string(skippedSubCount)} sub note(s). Select the hold head instead.");
+            console_echo($"Skipped {string(skippedSubCount)} sub note(s). Select the hold head instead.");
         }
     }
 }
@@ -424,8 +443,7 @@ function CommandSnap():CommandSignature("snap", []) constructor {
 function CommandCurve(fullCommand, alias):CommandSignature(fullCommand, alias) constructor {
     
     static curve_add_variant = function(name) {
-        add_variant(0, 0, $"Applies {name} curve sampling on selected notes.");
-        add_variant(0, -1, $"Applies {name} curve sampling on selected notes. Overwriting noteType / beat division / other settings with extra arguments.");
+        add_variant(0, -1, $"Applies {name} curve sampling on selected notes. Optional type, division and negative interval in any order.");
     }
 
     /// @type {Function} The sampling function to use.
@@ -456,14 +474,14 @@ function CommandCurve(fullCommand, alias):CommandSignature(fullCommand, alias) c
                     }
                 }
                 else {
-                    console_echo_warning("Invalid argument. Expected note type or beat division integer. Note type options: tap|note|normal, hold, slide|chain.");
+                    console_echo_warning("Expected (tap|slide|hold), <division> or -<interval>.");
                     return;
                 }
             }
         }
 
         if(editor_select_count() < 2) {
-            console_echo_warning("At least two notes must be selected to apply linear sampling.");
+            console_echo_warning("Select at least two notes for curve sampling.");
             return;
         }
 
@@ -502,7 +520,7 @@ function CommandCenter():CommandSignature("center", ["centre", "cen"]) construct
         command_check_in_editor();
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 
@@ -545,10 +563,11 @@ function CommandDuplicate():CommandSignature("duplicate", ["dup", "d"]) construc
         if(array_length(args) > 0) {
             command_arg_check_integer(args[0]);
             count = int64(args[0]);
+            if(count < 1) throw "Expected a positive repeat count.";
         }
 
         if(editor_select_count() == 0) {
-            console_echo("No notes selected.");
+            console_echo_warning("No notes selected.");
             return;
         }
 

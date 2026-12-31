@@ -14,7 +14,7 @@ function DyNodeMcpBridge(_directory) constructor {
 
     /// @description Open a one-client invitation bound to this chart.
     static invite = function() {
-        if(enabled) throw i18n_get("mcp_already");
+        if(enabled) throw console_english("mcp_already");
         var _local = environment_get_variable("LOCALAPPDATA");
         if(_local == "" || os_type != os_windows) throw "MCP attachment requires Windows LOCALAPPDATA.";
         var _root = _local + "/DyNode-MCP/";
@@ -179,27 +179,27 @@ function DyNodeMcpBridge(_directory) constructor {
 
 /// @description Grant or revoke one local MCP connection for the active project.
 function CommandMcp() : CommandSignature("mcp") constructor {
-    add_variant(1, 0, "mcp start | status | stop");
+    add_variant(0, 1, "Show sharing status, invite one client or revoke access.");
 
     static execute = function(_args, _variant) {
         command_check_in_editor();
         if(!instance_exists(objManager)) throw "Editor unavailable.";
         var _bridge = objManager.mcpBridge;
-        var _mode = string_lower(_args[0]);
-        if(_mode == "status") { with(objConsole) quickCommand = false; }
+        var _mode = array_length(_args) ? string_lower(_args[0]) : "status";
+        if(_mode == "status" || _mode == "start") { with(objConsole) quickCommand = false; }
         if(_bridge.managed) {
-            if(_mode != "status") throw i18n_get("mcp_managed");
-            console_echo(i18n_get("mcp_managed"));
+            if(_mode != "status") throw console_english("mcp_managed");
+            console_echo(console_english("mcp_managed"));
             return;
         }
         switch(_mode) {
             case "start": _bridge.invite(); break;
             case "stop": _bridge.revoke(); break;
             case "status": break;
-            default: throw "Use .mcp start, .mcp status or .mcp stop.";
+            default: throw "Use .mcp [start|status|stop].";
         }
         var _key = !_bridge.enabled ? "mcp_stopped" : (_bridge.client == "" ? "mcp_listening" : "mcp_connected");
-        console_echo(i18n_get(_key, [_bridge.sessionId]));
+        console_echo(console_english(_key, [_bridge.sessionId]));
     };
 }
 
@@ -413,16 +413,16 @@ function mcp_run_command(_args) {
     var _output = [];
     try {
         _command.execute(_values, _variant);
-        _output = global.console.messages;
+        for(var _i = 0; _i < array_length(global.console.messages); _i++) {
+            var _entry = global.console.messages[_i];
+            if(_entry.level == "error") throw _entry.text;
+            array_push(_output, _entry.text);
+        }
     } finally {
         global.console.messages = array_concat(_messages, global.console.messages);
         var _extra = array_length(global.console.messages) - global.console.maxMessages;
         if(_extra > 0) array_delete(global.console.messages, 0, _extra);
         note_sort_all(true);
-    }
-    for(var _i = 0; _i < array_length(_output); _i++) {
-        if(string_pos("[c_red]", _output[_i]) == 1)
-            throw string_delete(_output[_i], 1, string_length("[c_red]"));
     }
     return {command: _name, targetedNotes: array_length(_selected), noteCountDelta: mcp_count_notes() - _before, messages: _output};
 }

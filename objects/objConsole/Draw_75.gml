@@ -12,7 +12,7 @@ if(anchor != caret) {
     draw_set_color_alpha(colorScheme.text, 1);
 }
 
-scribble(string_replace_all(inputBuffer, "[", "[["))
+scribble(console_literal(inputBuffer))
     .starting_format("mSpaceMono", colorScheme.text)
     .align(fa_left, fa_middle)
     .draw(inputBarPadding - inputScroll, BASE_RES_H - inputBarHeight / 2);
@@ -31,7 +31,12 @@ CleanLine(cursorX,
 
 var currentVisibleLines = get_current_visible_lines();
 
-var messageAnchorY = BASE_RES_H - inputBarHeight - messageBarHeight / 2;
+// Keep command results (especially session IDs) above the open suggestions.
+var _layout = console_layout();
+var _count = _layout.count;
+var _rows = _layout.rows;
+var _hint = _layout.hint;
+var messageAnchorY = _layout.messageBottom - messageBarHeight / 2;
 var messages = global.console.get_last_messages(historyOffset, currentVisibleLines);
 
 
@@ -40,41 +45,37 @@ for(var i = 0; i < array_length(messages); i++) {
     draw_set_color_alpha(colorScheme.background, 0.75);
     draw_rectangle(0, msgY - messageBarHeight / 2, BASE_RES_W, msgY + messageBarHeight / 2, false);
     
-    scribble(messages[array_length(messages) - 1 - i])
-        .starting_format("mSpaceMono", colorScheme.text)
+    var _entry = messages[array_length(messages) - 1 - i];
+    var _color = _entry.level == "error" ? c_red : (_entry.level == "warning" ? c_yellow : colorScheme.text);
+    scribble(console_literal(_entry.text))
+        .starting_format("mSpaceMono", _color)
         .align(fa_left, fa_middle)
         .draw(messageBarPadding, msgY);
 }
 // Draw a short, scrolling list at the beginning of the token being completed.
-if(commandFailed) return;
-var _count = array_length(suggestion.items);
-var _hint = suggestion.hint;
-if(!_count && _hint == "") return;
-var _rows = min(6, _count);
+if(!_count && _hint == "") {
+    draw_set_color_alpha(c_white, 1);
+    return;
+}
 var _first = clamp(suggestionIndex - 3, 0, _count - _rows);
 var _pad = inputBarPadding;
 var _bottom = BASE_RES_H - inputBarHeight;
 var _caret = _pad + inputWidth - inputScroll;
-var _prefixWidth = scribble(suggestion.prefix).starting_format("mSpaceMono", colorScheme.text).get_width();
+var _prefixWidth = scribble(console_literal(suggestion.prefix)).starting_format("mSpaceMono", colorScheme.text).get_width();
 var _width = 0;
 var _labels = [];
 for(var _i = 0; _i < _rows; _i++) {
     var _idx = _first + _i;
-    var _label = scribble(suggestion.items[_idx]).starting_format("mSpaceMono",
+    var _label = scribble(console_literal(suggestion.items[_idx])).starting_format("mSpaceMono",
         _idx == suggestionIndex ? colorScheme.text : c_ltgray).align(fa_left, fa_middle);
     _width = max(_width, _label.get_width() + 2 * _pad);
     array_push(_labels, _label);
 }
 if(_count) {
     var _choice = suggestion.items[suggestionIndex];
-    if(is_struct(suggestion.details)) _hint = suggestion.details[$ _choice] ?? _hint;
     var _ghost = string_delete(_choice, 1, string_length(suggestion.prefix));
-    if(caret == string_length(inputBuffer)) scribble("[c_gray]" + _ghost).starting_format("mSpaceMono", colorScheme.text).align(fa_left, fa_middle)
+    if(caret == string_length(inputBuffer)) scribble(console_literal(_ghost), "console-ghost").starting_format("mSpaceMono", c_gray).align(fa_left, fa_middle)
         .draw(_caret, BASE_RES_H - inputBarHeight / 2);
-    if(string_ends_with(_choice, "=")) {
-        var _key = string_delete(_choice, string_length(_choice), 1);
-        _hint = _choice + dynaria_field_hint(_key);
-    }
     var _left = clamp(_caret - _prefixWidth - _pad, 0, BASE_RES_W - _width);
     _bottom -= messageBarHeight * _rows;
     draw_set_color_alpha(colorScheme.background, 0.94);
@@ -93,7 +94,7 @@ if(_count) {
     }
 }
 if(_hint != "") {
-    var _label = scribble(_hint).starting_format("mSpaceMono", c_ltgray).align(fa_left, fa_middle);
+    var _label = scribble(console_literal(_hint)).starting_format("mSpaceMono", c_ltgray).align(fa_left, fa_middle);
     _width = _label.get_width() + 2 * _pad;
     var _left = clamp(_caret - _prefixWidth - _pad, 0, max(0, BASE_RES_W - _width));
     draw_set_color_alpha(colorScheme.background, 0.94);

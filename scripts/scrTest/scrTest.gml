@@ -521,9 +521,11 @@ function __test_console_suggestions() {
     var _cases = [
         [".","dynaria"], ["/mcp st","status"], [".h wi","width"], [".w 1.","1.5"], [".p 2","2.5"],
         [".s 1 f","false"], [".snap ne","nearest"], [".dup ","2"], [".lin 8 sl","slide"],
-        [".cub tap 8 -","-2"], [".crom hold ","8"], [".cos -2 ","chain"], [".e wid=cl","clamp("],
+        [".cub tap 8 -","-2"], [".crom hold ","8"], [".cos -2 ch","chain"], [".e wid=cl","clamp("],
         [".expr wid=wid*2;po","pos"], [".dynaria 17 25 14.5 giga midi s","side_density="],
-        [".dynaria 17 25 14.5 enable_critic=f","enable_critic=false"]
+        [".dynaria 17 25 14.5 enable_critic=f","enable_critic=false"],
+        [".DYN 17 25 14.5 MI","midi"], [".dyn 17 25 14.5 STYLE=auto","style=AUTO"],
+        [".DYnaria PRESET sh","show"], [".dynaria sp","span"], [".snap prev","previous"]
     ];
     for(var _i = 0; _i < array_length(_cases); _i++) {
         var _case = _cases[_i];
@@ -533,10 +535,59 @@ function __test_console_suggestions() {
         || console_suggest(".e pos=wi").prefix != "wi" || array_length(console_suggest(".echo \"abc").items)
         || array_contains(console_suggest(".dynaria 17 25 14.5 midi ").items,"enable_midi="))
         throw "Unexpected completion";
+    if(array_length(console_suggest(".snap ").items) != 3 || array_contains(console_suggest(".lin ").items, "chain")
+        || console_suggest(".dyn").items[0] != "dynaria" || console_suggest(".side 1 true ").hint != ""
+        || array_contains(console_suggest(".dyn 17 25 ").items, "difficulty=")
+        || console_suggest(".expr st").details[$ "step("] != "step(edge, x)"
+        || !is_undefined(global.console.find_command("purge").match_variant(1)))
+        throw "Command grammar regression";
+    if(console_suggest(".e wid=clamp(wid, ").hint != "clamp(x, min, max)"
+        || console_suggest(".expr wid=clamp(wid, pow(2, ").hint != "pow(x, y)"
+        || console_suggest(".e wid=clamp(wid, pow(2, 3), (").hint != "clamp(x, min, max)"
+        || console_suggest(".e wid=clamp(wid, 0, 2); ").hint == "clamp(x, min, max)"
+        || console_suggest(".e wid=irand(").hint != "irand(max)")
+        throw "Expression function context regression";
+    // A selection replaces only the range tokens, even with earlier generations.
+    if(instance_exists(objMain)) {
+        var _records = dynaria_history();
+        try {
+            objMain.dynariaRecords = [];
+            var _empty = console_suggest(".dyn repeat giga ");
+            if(array_length(_empty.items) || _empty.hint != "No successful generations in this chart.")
+                throw "Repeat offered options with no generations";
+            objMain.dynariaRecords = [{tag: "#1", label: "test", options: {difficulty: 15},
+                model: "giga", added: 1, elapsed: 1}];
+            var _bars = console_suggest(".dyn 17 25 ");
+            var _span = console_suggest(".dyn span ");
+            if(_span.hint != _bars.hint || !array_equals(_span.items, _bars.items)
+                || console_suggest(".dyn sel ").hint != _bars.hint
+                || array_contains(console_suggest(".dyn span g").items, "giga")
+                || !array_contains(console_suggest(".dyn repeat g").items, "giga")
+                || !array_contains(console_suggest(".dyn repeat #1 d").items, "difficulty=")
+                || array_length(console_suggest(".dyn repeat @").items)
+                || string_pos("difficulty=15.5", console_suggest(".dyn repeat #1 15.5").hint) == 0)
+                throw "Only repeat can inherit generation settings";
+        } finally {
+            objMain.dynariaRecords = _records;
+        }
+    }
     var _args = dynaria_parse(["ms","100","500","14.5","giga","midi","side_density=0.825","confirm"], undefined);
     if(_args.fromMs != 100 || _args.toMs != 500 || !_args.confirmTiming || !_args.options.enable_midi
         || _args.options.side_density != 0.825) throw "Dynaria option parsing";
-    var _again = dynaria_parse(["repeat","max_chord=2"], _args);
+    var _bad = [["repeat","2"], ["repeat","15.5"], ["repeat","giga","14.5"], ["repeat","@intro"],
+        ["17","25","giga","difficulty=14.5"]];
+    for(var _i = 0; _i < array_length(_bad); _i++) {
+        var _rejected = false;
+        try { dynaria_parse(_bad[_i], _args); } catch(_e) { _rejected = true; }
+        if(!_rejected) throw "Accepted ambiguous settings";
+    }
+    if(dynaria_parse(["repeat","difficulty=2"], _args).options.difficulty != 2
+        || dynaria_parse(["17","25","difficulty=14.5"], undefined).options.difficulty != 14.5)
+        throw "Explicit difficulty regression";
+    var _again = dynaria_parse(["repeat","max_chord=2","difficulty=15.5"], _args, true);
+    if(_again.options.difficulty != 15.5 || _args.options.difficulty != 14.5 || !_again.options.enable_midi
+        || _again.options.side_density != 0.825 || _again.fromMs != 100 || _again.toMs != 500)
+        throw "Numbered repeat must preserve range and unspecified options";
     if(!is_undefined(_again[$ "confirmTiming"]) || !is_undefined(_args.options[$ "max_chord"])
         || _again.options.max_chord != 2) throw "Dynaria repeat must copy settings without consent";
 }
@@ -544,6 +595,40 @@ function __test_console_suggestions() {
 /// @description Exercise text changes without dispatching chart commands.
 function __test_console_keyboard() {
     with(objConsole) {
+        var _saved = commandHistory;
+        commandHistory = [".width 2"];
+        set_console_input(".");
+        navigate_console(1);
+        navigate_console(-1);
+        if(inputBuffer != "." || suggestionIndex != 0) throw "Candidate navigation recalled history";
+        set_console_input("/");
+        navigate_console(-1);
+        navigate_console(1);
+        if(inputBuffer != "/" || !array_length(suggestion.items)) throw "Lost console leader";
+        set_console_input(".width 1");
+        commandFailed = true;
+        navigate_console(-1);
+        if(inputBuffer != ".width 2" || commandHistoryPointer != 0) throw "Hidden candidates intercepted history";
+        set_console_input(".width 2");
+        move_caret(1);
+        suggestionIndex = array_get_index(suggestion.items, "position");
+        accept_completion();
+        if(inputBuffer != ".position 2") throw "Completion inserted a second command name";
+        var _quick = quickCommand;
+        set_console_input("/   ");
+        submit_console(false);
+        if(inputBuffer != "/" || array_length(commandHistory) != 1 || commandFailed) throw "Empty submission regression";
+        quickCommand = _quick;
+        commandHistory = _saved;
+        console_replace(1, 1, "a", true);
+        console_replace(2, 2, "b", true);
+        console_restore(false);
+        if(inputBuffer != "/") throw "Typing undo regression";
+        set_console_input(".dynaria 17 25 14.5 midi");
+        move_caret(argument_boundary(-1));
+        suggestionIndex = array_get_index(suggestion.items, "giga");
+        accept_completion();
+        if(inputBuffer != ".dynaria 17 25 14.5 giga midi") throw "Completion ate next token";
         set_console_input(".dynaria 17 25 14.5 gi midi");
         move_caret(string_pos(" midi", inputBuffer) - 1);
         accept_completion();

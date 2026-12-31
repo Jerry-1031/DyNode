@@ -380,6 +380,10 @@ class Engine:
         return dict(notes=notes, model=model, modelHit=model_hit, cacheHit=cache.hit)
 
 
+class Superseded(Exception):
+    """A cancel marker or the next job is waiting in the single-slot mailbox."""
+
+
 def serve(session):
     settings = json.loads((session / "settings.json").read_bytes())
     engine = Engine(session, settings)
@@ -391,27 +395,37 @@ def serve(session):
         publish(session, dict(message=message))
         return
     source = session / "request.json"
+    claimed = session / "active.json"
     while True:
         if not source.is_file():
             time.sleep(0.08)
             continue
         job_id = None
         try:
-            request = json.loads(source.read_bytes())
-            source.unlink()
+            # Claim atomically so a concurrent cancel/resubmit cannot be unlinked here.
+            source.replace(claimed)
+            request = json.loads(claimed.read_bytes())
             job_id = request["jobId"]
+            if request.get("kind") == "cancel":
+                continue
 
             def report(value, message):
+                if source.exists():
+                    raise Superseded
                 publish(session, dict(jobId=job_id, status="running", progress=value, message=message))
 
             if request.get("kind", "generate") == "generate":
                 result = engine.generate(request, report)
             else:
                 result = dict(analysis=engine.analyze(request, report))
-            publish(session, dict(jobId=job_id, status="ready", **result))
+            if not source.exists():
+                publish(session, dict(jobId=job_id, status="ready", **result))
+        except Superseded:
+            continue
         except Exception as exc:
-            source.unlink(missing_ok=True)
             publish(session, dict(jobId=job_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:500]))
+        finally:
+            claimed.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

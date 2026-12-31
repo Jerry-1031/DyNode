@@ -45,10 +45,12 @@ class Bridge:
         try:
             self.call(action, **args)
         except ValueError as exc:
-            print("Rejected:", exc)
+            reason = str(exc)
+            print("Rejected:", reason)
         else:
             raise AssertionError(f"Unexpected success: {action}")
         assert self.notes() == before
+        return reason
 
     def wait(self, job):
         deadline = time.monotonic() + 240
@@ -76,6 +78,9 @@ def test_patch(editor):
         dict(type=2, side=0, at=3.5, until=4.25, position=4, width=0.5),
         dict(type=1, side=1, at=4, position=2.5, width=1),
     ])
+    help_lines = call("command", name="dynaria", values=["help"])["messages"]
+    assert any(line.startswith(".dynaria repeat [<options>]") for line in help_lines)
+    assert not any("[[" in line for line in help_lines)
     old = editor.notes()
     assert len(old) == 5
     tap = dict(face="front", type="NORMAL", pos=2, width=1, time_ms=2000, duration_ms=0)
@@ -121,7 +126,8 @@ def test_generation(editor, chart, bounds, cache=None):
     state = call("dynaria_status", jobId=job_id)
     assert state["status"] == "running" and abs(state["range"]["startMs"] - start) < 1e-6
     editor.reject("dynaria_submit", **args)
-    call("command", name="dynaria", values=["cancel"])
+    cancelled = call("command", name="dynaria", values=["cancel"])
+    assert cancelled["messages"] == ["Dynaria job cancelled."]
     assert call("dynaria_status", jobId=job_id)["status"] == "cancelled"
     assert original == editor.notes()
     for iteration in range(2):
@@ -149,6 +155,12 @@ def test_generation(editor, chart, bounds, cache=None):
         assert restored == original
         assert call("redo")["changed"] and editor.notes() == replacement
         assert call("undo")["changed"] and editor.notes() == original
+    # A cancelled job must not write back, even when immediately superseded.
+    warm = call("dynaria_submit", **args)
+    assert call("dynaria_cancel", jobId=warm["jobId"])["status"] == "cancelled"
+    again = editor.wait(call("dynaria_submit", **args))
+    assert again["status"] == "completed" and again["modelHit"]
+    assert call("undo")["changed"] and editor.notes() == original
     call("command", name="dynaria", values=["stop"])
     print("PASS: cancellation, error, warm inference, outside notes and exact single-step undo/redo.")
     if cache is not None:
@@ -175,7 +187,10 @@ def test_timing(editor, audio):
          metadata=dict(title="Timing", artist="", charter="", difficulty=4, sideType=["PAD", "PAD"]))
     call("timing", op="upsert", offsetMs=25000, bpm=160, meter=3)
     bounds = dict(fromMs=20000, toMs=28000)
-    editor.reject("dynaria_submit", **bounds)
+    assert "confirmTiming" in editor.reject("dynaria_submit", **bounds)
+    command = ["ms", "20000", "28000", "14.5"]
+    reason = editor.reject("command", name="dynaria", values=command)
+    assert "'confirm'" in reason and "confirmTiming" not in reason
     outcome = editor.wait(call("dynaria_submit", confirmTiming=True, **bounds))
     assert outcome["status"] == "completed"
     notes = editor.notes()
@@ -185,7 +200,15 @@ def test_timing(editor, audio):
     assert not any(n["timeMs"] < 25000 < (n["endMs"] or 0) for n in notes)
     assert call("undo")["changed"] and not editor.notes()
     call("command", name="dynaria", values=["stop"])
-    print("PASS: confirmed multi-Timing range, equivalent BPM, one undo.")
+    messages = call("command", name="dynaria", values=command + ["confirm"])["messages"]
+    generated = editor.wait(call("dynaria_status", jobId=messages[-1].split()[-1]))
+    assert generated["status"] == "completed"
+    assert call("undo")["changed"] and not editor.notes()
+    assert "'confirm'" in editor.reject("command", name="dynaria", values=["repeat"])
+    assert "difficulty=" in editor.reject("command", name="dynaria", values=["repeat", "15.5"])
+    assert "preset" in editor.reject("command", name="dynaria", values=["repeat", "@intro"])
+    call("command", name="dynaria", values=["stop"])
+    print("PASS: multi-Timing confirmation per generation, repeat overrides and one-step undo.")
 
 
 if __name__ == "__main__":

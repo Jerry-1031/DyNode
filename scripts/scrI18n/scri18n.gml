@@ -66,11 +66,18 @@ function i18n_get_lang() {
     return global.i18nCont[global.i18nLang].lang;
 }
 
-function i18n_get(context, args = []) {
+/// @description Read the console's English strings without switching the editor language.
+function console_english(_key, _args = []) {
+    for(var _i = 0; _i < global.i18nCount; _i++) {
+        if(global.i18nCont[_i].lang == "en-us") return i18n_get(_key, _args, _i);
+    }
+    return _key;
+}
+
+function i18n_get(context, args = [], _lang = global.i18nLang) {
     if(!is_array(args))
         args = [args];
 
-    var _lang = global.i18nLang;
     if(!variable_struct_exists(global.i18nCont[_lang].content, context))
         _lang = global.i18nDefault;
     if(variable_struct_exists(global.i18nCont[_lang].content, context))
